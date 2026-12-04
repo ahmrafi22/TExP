@@ -4,48 +4,13 @@
   
 ![TEXP Logo](./public/logo-white.svg)
 
-### Professional Text Animation Generator Powered by GSAP
-
-[![Status](https://img.shields.io/badge/status-active-brightgreen?style=flat-square)](https://github.com/ahmrafi22/TExP)
-[![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
-[![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)](https://nextjs.org/)
-[![React](https://img.shields.io/badge/React-19-blue?style=flat-square&logo=react)](https://react.dev/)
-[![Tailwind](https://img.shields.io/badge/Tailwind-v4-38bdf8?style=flat-square&logo=tailwindcss)](https://tailwindcss.com/)
-[![GSAP](https://img.shields.io/badge/GSAP-3-88CE02?style=flat-square&logo=greensock)](https://greensock.com/)
-
----
+[![TExP](./film/renders/readme-preview.gif)](./film/renders/texp-launch-film-1080p60.mp4)
 
 ### Built With
 
 [![Tech Stack](https://go-skill-icons.vercel.app/api/icons?i=react,nextjs,typescript,tailwindcss,shadcn,gsap&perline=6)](https://skillicons.dev)
 
 </div>
-
----
-
-## 🎬 Launch Film & Demo
-
-<div align="center">
-
-<video src="./film/renders/texp-launch-film-1080p60.mp4" width="100%" controls autoplay loop muted playsinline></video>
-
-<br />
-
-[![Watch 1080p 60fps Film](https://img.shields.io/badge/▶_Launch_Film-1080p_60fps-BDF524?style=for-the-badge&logo=quicktime&logoColor=000000)](./film/renders/texp-launch-film-1080p60.mp4)
-[![Music-Only Cut](https://img.shields.io/badge/🎵_Soundtrack_Cut-Music_Only-22272e?style=for-the-badge&logo=soundcharts&logoColor=ffffff)](./film/renders/texp-launch-film-music-only.mp4)
-
-*A 24-second launch commercial showcasing real-time GSAP text animation, 27 built-in motion presets, fine-grain cubic-bezier curve editing, split-text character mechanics, and multi-track timeline sequencing.*
-
-</div>
-
-### Highlights from the Launch Film
-- **Beat 1 — Elastic Pop & Macro Feel:** Instant character-by-character kinetic spring response.
-- **Beat 2 & 3 — 27 Motion Presets:** Instant interactive previews (Bounce In, Zoom Rotate, 3D Flip, Wave, Glitch, etc.).
-- **Beat 4 — 3D Kinetic Drum:** Live carousel switching between complex multi-stage text motions.
-- **Beat 5 — Fine-Grain Curve Editor:** Custom cubic-bezier easing adjustments with real-time graph feedback.
-- **Beat 6 — Split-Text Engine:** Granular isolation of chars, words, and lines with coordinate stagger overlays.
-- **Beat 7 — Multi-Track Sequencer:** Precise timeline track positioning, layers, and playhead scrubbing.
-- **Beat 8 — 1-Click Clean Code Export:** Immediate copy-paste production code for Vanilla JS, React, and Vue (JS & TS).
 
 ---
 

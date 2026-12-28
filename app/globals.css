@@ -10,7 +10,11 @@
    Everything else is graphite. The logo is always black / white.
    Authored in OKLCH; components consume semantic names only.
    Radii: controls 6px (--radius), containers 10px (--radius + 4px).
-   Elevation on dark = lighter surface steps, never shadows.
+   Depth is physical, in four planes:
+     well   recessed — tracks, inputs, segmented controls, stages
+     panel  flat     — sidebars, header, dock
+     key    raised   — anything you press; it travels down when pressed
+     float  lifted   — transport, menus, dialogs, toasts
    ───────────────────────────────────────────────────────────────────────── */
 
 :root {
@@ -31,7 +35,7 @@
   --accent-foreground: oklch(0.225 0.012 255);
   --destructive: oklch(0.55 0.21 27);
   --destructive-foreground: oklch(0.985 0 0);
-  --warning: oklch(0.62 0.13 75);
+  --warning: oklch(0.54 0.12 70);
   --border: oklch(0.885 0.007 255);
   --input: oklch(0.90 0.006 255);
   --ring: oklch(0.52 0.14 138);               /* text-grade lime for focus */
@@ -46,8 +50,8 @@
   /* Canvas */
   --canvas-bg: oklch(0.99 0.002 255);
   --canvas-border: oklch(0.885 0.007 255);
-  --canvas-dot: oklch(0.86 0.05 148);
-  --canvas-text: oklch(0.45 0.12 140);
+  --canvas-dot: oklch(0.86 0.012 200);
+  --canvas-text: oklch(0.225 0.012 255);
 
   /* Sidebar mirrors workspace surfaces */
   --sidebar-background: oklch(0.98 0.003 255);
@@ -65,8 +69,16 @@
   --duration-slow: 300ms;
   --ease-out-soft: cubic-bezier(0.23, 1, 0.32, 1);
 
-  /* The one shadow: true floating elements only */
-  --shadow-float: 0 16px 40px -16px oklch(0.23 0.01 255 / 0.35);
+  /* Depth planes */
+  --well: oklch(0.945 0.005 255);
+  --well-shadow: inset 0 1px 2px oklch(0.23 0.01 255 / 0.12);
+  --key: oklch(1 0 0);
+  --key-hover: oklch(0.985 0.004 255);
+  --key-shadow: 0 0 0 1px oklch(0.23 0.01 255 / 0.10), 0 1px 2px oklch(0.23 0.01 255 / 0.12);
+  --key-pressed: 0 0 0 1px oklch(0.23 0.01 255 / 0.14), inset 0 1px 2px oklch(0.23 0.01 255 / 0.14);
+  --primary-edge: oklch(0.64 0.16 130);
+  --primary-lip: oklch(0.93 0.15 125);
+  --shadow-float: 0 0 0 1px oklch(0.23 0.01 255 / 0.08), 0 14px 32px -12px oklch(0.23 0.01 255 / 0.28);
 
   --radius: 0.375rem;
 }
@@ -104,7 +116,7 @@
   /* Canvas sits a half-step above the backdrop */
   --canvas-bg: oklch(0.168 0.007 260);
   --canvas-border: oklch(0.27 0.008 260);
-  --canvas-dot: oklch(0.32 0.04 150);
+  --canvas-dot: oklch(0.30 0.014 220);
   --canvas-text: oklch(0.96 0.02 140);
 
   /* Sidebar mirrors workspace surfaces */
@@ -116,6 +128,17 @@
   --sidebar-accent-foreground: oklch(0.95 0.004 140);
   --sidebar-border: oklch(0.29 0.008 260);
   --sidebar-ring: oklch(0.87 0.20 128);
+
+  /* Depth planes: a lit top edge does what a shadow can't on obsidian */
+  --well: oklch(0.164 0.006 260);
+  --well-shadow: inset 0 1px 2px oklch(0 0 0 / 0.45), 0 1px 0 oklch(1 0 0 / 0.04);
+  --key: oklch(0.262 0.009 260);
+  --key-hover: oklch(0.295 0.010 260);
+  --key-shadow: inset 0 1px 0 oklch(1 0 0 / 0.08), 0 0 0 1px oklch(0 0 0 / 0.4), 0 1px 2px oklch(0 0 0 / 0.45);
+  --key-pressed: 0 0 0 1px oklch(0 0 0 / 0.45), inset 0 1px 3px oklch(0 0 0 / 0.5);
+  --primary-edge: oklch(0.62 0.16 130);
+  --primary-lip: oklch(0.96 0.13 122);
+  --shadow-float: inset 0 1px 0 oklch(1 0 0 / 0.07), 0 0 0 1px oklch(1 0 0 / 0.07), 0 18px 40px -14px oklch(0 0 0 / 0.75);
 }
 
 @theme inline {
@@ -143,6 +166,8 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-well: var(--well);
+  --color-key-hover: var(--key-hover);
   --color-canvas-bg: var(--canvas-bg);
   --color-canvas-border: var(--canvas-border);
   --color-canvas-dot: var(--canvas-dot);
@@ -210,6 +235,9 @@
     background: var(--primary);
     color: var(--primary-foreground);
   }
+  button:not(:disabled, .key, .key-primary, .key-ink):active {
+    transform: scale(0.97);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -265,6 +293,135 @@
   background: color-mix(in oklab, var(--foreground) 12%, transparent);
 }
 
+/* ── Depth planes ─────────────────────────────────────────────────────────── */
+@utility well {
+  background: var(--well);
+  box-shadow: var(--well-shadow);
+}
+
+@utility key {
+  background: var(--key);
+  box-shadow: var(--key-shadow);
+  transition: background-color var(--duration-fast) var(--ease-out-soft), color var(--duration-fast) var(--ease-out-soft), transform 90ms var(--ease-out-soft);
+  &:is(button, a):hover {
+    background: var(--key-hover);
+  }
+  &:is(button, a):not(:disabled):active {
+    transform: translateY(1px);
+    box-shadow: var(--key-pressed);
+  }
+}
+
+/* The lime key: one per screen, with real travel */
+@utility key-primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: inset 0 1px 0 var(--primary-lip), 0 3px 0 var(--primary-edge);
+  transition: transform 90ms var(--ease-out-soft), box-shadow 90ms var(--ease-out-soft), background-color var(--duration-fast) var(--ease-out-soft);
+  &:hover {
+    background: color-mix(in oklab, var(--primary) 90%, white);
+  }
+  &:not(:disabled):active {
+    transform: translateY(2px);
+    box-shadow: inset 0 1px 0 var(--primary-lip), 0 1px 0 var(--primary-edge);
+  }
+}
+
+/* The ink key: strong but never competes with the lime one */
+@utility key-ink {
+  background: var(--foreground);
+  color: var(--background);
+  box-shadow: 0 2px 0 color-mix(in oklab, var(--foreground) 55%, var(--background));
+  transition: transform 90ms var(--ease-out-soft), box-shadow 90ms var(--ease-out-soft), background-color var(--duration-fast) var(--ease-out-soft);
+  &:hover {
+    background: color-mix(in oklab, var(--foreground) 90%, var(--background));
+  }
+  &:not(:disabled):active {
+    transform: translateY(1px);
+    box-shadow: 0 1px 0 color-mix(in oklab, var(--foreground) 55%, var(--background));
+  }
+}
+
+@utility float-plane {
+  background: var(--popover);
+  box-shadow: var(--shadow-float);
+}
+
+/* Status light: lime when on, a dark socket when off */
+@utility led {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  &[data-on="true"] {
+    background: var(--primary);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 25%, transparent);
+  }
+}
+
+/* ── Scrubber — the playhead control shared by both modes ─────────────────── */
+.scrubber {
+  --p: 0%;
+  appearance: none;
+  height: 20px;
+  background: transparent;
+  cursor: ew-resize;
+}
+.scrubber:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.scrubber::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--primary) var(--p), var(--well) var(--p));
+  box-shadow: var(--well-shadow);
+}
+.scrubber::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--primary) var(--p), var(--well) var(--p));
+}
+.scrubber::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 18px;
+  margin-top: -6px;
+  border-radius: 4px;
+  background: var(--foreground);
+  box-shadow: 0 0 0 3px var(--card);
+}
+.scrubber::-moz-range-thumb {
+  width: 10px;
+  height: 18px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--foreground);
+  box-shadow: 0 0 0 3px var(--card);
+}
+
+/* Sequence tiles: a playhead crosses the miniature score on hover */
+.score-sweep {
+  transform: translateX(-100%);
+  opacity: 0;
+}
+:is(button, a):is(:hover, :focus-visible) .score-sweep {
+  opacity: 1;
+  transform: translateX(0);
+  transition: transform var(--sweep, 1.4s) linear;
+}
+
+/* Text-insertion caret on the empty artboard */
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+.caret {
+  animation: caret 1.1s steps(1) infinite;
+}
+
 /* Neutral instrument scrollbars */
 .custom-scrollbar::-webkit-scrollbar {
   width: 5px;
@@ -287,10 +444,334 @@
   background-size: 22px 22px;
 }
 
+/* The artboard sits below the panels around it */
+.stage {
+  box-shadow: inset 0 10px 24px -18px oklch(0 0 0 / 0.6), inset 0 0 0 1px oklch(0 0 0 / 0.05);
+}
+
 /* Code panels stay dark ink in both themes */
 .code-panel {
   background: oklch(0.165 0.008 260);
   color: oklch(0.93 0.005 140);
+}
+.code-panel .tok-comment { color: oklch(0.62 0.012 260); }
+.code-panel .tok-keyword { color: oklch(0.78 0.10 230); }
+.code-panel .tok-string { color: oklch(0.82 0.11 80); }
+.code-panel .tok-number { color: oklch(0.76 0.13 350); }
+.code-panel .tok-call { color: oklch(0.80 0.10 175); }
+
+/* ── Public pages ─────────────────────────────────────────────────────────── */
+
+/* The one see-through surface: the header, so the page is felt moving under it.
+   It ends in a fade instead of a line. */
+@utility glass-bar {
+  background: color-mix(in oklab, var(--background) 72%, transparent);
+  backdrop-filter: blur(18px) saturate(1.5);
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    height: 14px;
+    pointer-events: none;
+    background: linear-gradient(color-mix(in oklab, var(--background) 72%, transparent), transparent);
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    background: var(--background);
+    backdrop-filter: none;
+  }
+}
+
+/* Headline entrance, in CSS so it needs no script */
+.rise {
+  display: inline-block;
+  overflow: clip;
+  padding: 0.08em 0.06em 0.2em;
+  margin: -0.08em -0.06em -0.2em;
+}
+.rise > span {
+  display: inline-block;
+  animation: rise 1.1s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--i) * 80ms);
+}
+@keyframes rise {
+  from {
+    transform: translateY(115%);
+  }
+}
+
+/* The headline is a stack of copies. At rest the ones behind are its thickness;
+   in motion each runs a moment late and lights up, so they trace the movement. */
+.headline {
+  /* "Make words" fills the width; "move." drops beside the copy */
+  font-size: 17.4cqi;
+  font-weight: 800;
+  line-height: 0.88;
+  letter-spacing: -0.055em;
+  /* Split letters lose their kerning, so the whole line goes without: no jump */
+  font-kerning: none;
+}
+.headline-stack {
+  --mx: -0.5;
+  --my: -0.5;
+  position: relative;
+  display: grid;
+  isolation: isolate;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+}
+.headline-layer {
+  grid-area: 1 / 1;
+  z-index: calc(4 - var(--depth));
+  translate: calc(var(--mx) * var(--depth) * -0.022em) calc(var(--my) * var(--depth) * -0.022em);
+  color: color-mix(in oklab, var(--echo, var(--foreground)) var(--ink, 100%), var(--background));
+  transition: color 500ms var(--ease-out-soft);
+}
+.headline-layer:nth-child(2) { --ink: 34%; }
+.headline-layer:nth-child(3) { --ink: 21%; }
+.headline-layer:nth-child(4) { --ink: 11%; }
+.headline-layer .rise > span {
+  animation-delay: calc(var(--i) * 80ms + var(--depth) * 55ms);
+}
+.headline-stack[data-moving="true"] .headline-layer:nth-child(n + 2) {
+  --echo: var(--primary);
+  transition-duration: 0ms;
+}
+.headline-stack[data-moving="true"] .headline-layer:nth-child(2) { --ink: 85%; }
+.headline-stack[data-moving="true"] .headline-layer:nth-child(3) { --ink: 50%; }
+.headline-stack[data-moving="true"] .headline-layer:nth-child(4) { --ink: 26%; }
+
+/* Its timeline: as wide as the headline, so the playhead stays under the pointer */
+.headline-ruler {
+  --tick: color-mix(in oklab, var(--foreground) 30%, transparent);
+  display: block;
+  width: 100%;
+  height: 28px;
+  appearance: none;
+  cursor: ew-resize;
+  background:
+    repeating-linear-gradient(to right, var(--tick) 0 1px, transparent 1px 10%) 0 0 / 100% 12px no-repeat,
+    repeating-linear-gradient(to right, var(--tick) 0 1px, transparent 1px 2%) 0 0 / 100% 6px no-repeat;
+}
+.headline-ruler::-webkit-slider-runnable-track {
+  height: 28px;
+}
+.headline-ruler::-webkit-slider-thumb {
+  appearance: none;
+  width: 3px;
+  height: 24px;
+  border-radius: 2px;
+  background: var(--ring);
+}
+.headline-ruler::-moz-range-thumb {
+  width: 3px;
+  height: 24px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--ring);
+}
+
+/* The studio in pieces. --t is 0 when apart and 1 when together (live-studio.tsx
+   writes it from the scroll position); each .slab floats at its own --z. */
+.exploded {
+  --t: 0;
+  --apart: calc(1 - var(--t));
+  --mx: 0;
+  --my: 0;
+  --lift: 0.45;
+  --tip: 24deg;
+  --turn: 0deg;
+  --shadow-slab: 0 calc(var(--apart) * 34px) calc(var(--apart) * 44px) calc(var(--apart) * -18px) oklch(0 0 0 / 0.55);
+  perspective: 1700px;
+  perspective-origin: 50% 0;
+}
+.exploded-body {
+  transform-style: preserve-3d;
+  transform-origin: 50% 30%;
+  transform:
+    rotateX(calc(var(--apart) * (var(--tip) - var(--my) * 5deg)))
+    rotateY(calc(var(--apart) * var(--mx) * 6deg))
+    rotateZ(calc(var(--apart) * var(--turn)))
+    scale(calc(1 - var(--apart) * 0.08));
+}
+.slab {
+  transform: translateX(var(--x, 0)) translateZ(calc(var(--z, 0px) * var(--lift) * var(--apart)));
+}
+.exploded-floor {
+  position: absolute;
+  inset: -30%;
+  opacity: var(--apart);
+  transform: translateZ(calc(var(--apart) * -90px));
+  mask-image: radial-gradient(closest-side, #000 35%, transparent);
+  pointer-events: none;
+}
+@media (min-width: 1024px) {
+  .exploded {
+    --lift: 0.62;
+    --tip: 52deg;
+    --turn: -11deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .exploded {
+    --t: 1 !important;
+  }
+}
+
+/* Tiles come up off the page as they enter. Never hidden, so nothing is lost
+   where scroll-driven animation isn't supported. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .settle {
+      transform-origin: 50% 100%;
+      animation: settle linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 85%;
+    }
+  }
+}
+@keyframes settle {
+  from {
+    transform: perspective(1400px) translateY(56px) rotateX(-14deg) scale(0.94);
+  }
+}
+
+/* Drawings beside the details. --d poses them, from 0 (just arriving) to 1. */
+@property --d {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+.art {
+  --hair: color-mix(in oklab, var(--foreground) 24%, transparent);
+  overflow: visible;
+  fill: none;
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .art {
+      animation: art linear both;
+      animation-timeline: view();
+      animation-range: entry 50% cover 48%;
+    }
+  }
+}
+@keyframes art {
+  from {
+    --d: 0;
+  }
+}
+.art-line { stroke: var(--hair); }
+.art-soft { stroke: color-mix(in oklab, var(--foreground) 50%, transparent); }
+.art-draw { stroke: var(--foreground); stroke-width: 3; stroke-linecap: round; }
+.art-icon { stroke: var(--foreground); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.art-panel { fill: var(--card); stroke: var(--hair); }
+.art-key { fill: var(--key); stroke: var(--hair); }
+.art-track { fill: var(--hair); }
+.art-check { fill: color-mix(in oklab, var(--foreground) 9%, transparent); }
+.art-knob { fill: var(--background); stroke: var(--foreground); stroke-width: 1.5; }
+.art-live { fill: var(--primary); transform-box: fill-box; }
+.art-echo { fill: color-mix(in oklab, var(--primary) 60%, var(--background)); }
+.art-display { font-weight: 800; letter-spacing: -0.045em; }
+.art-label,
+.art-code { fill: var(--muted-foreground); font-family: var(--font-jetbrainsMono), ui-monospace, monospace; font-size: 11px; }
+.art-code { fill: var(--foreground); font-size: 12px; }
+
+/* Edges near the pointer catch some light */
+.lit::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(380px circle at var(--lx, -999px) var(--ly, -999px), color-mix(in oklab, var(--foreground) 55%, transparent), transparent 70%);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+/* The wall of effects leans back, and straightens up when you reach for it */
+.effect-wall {
+  perspective: 1100px;
+  mask-image: linear-gradient(#000 72%, transparent), linear-gradient(to right, transparent, #000 5%, #000 95%, transparent);
+  mask-composite: intersect;
+}
+.effect-wall-plane {
+  position: absolute;
+  inset: -34px -60px auto;
+  transform: rotateX(24deg) rotateY(-10deg) rotateZ(5deg);
+  transition: transform 700ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.effect-wall:is(:hover, :focus-within) .effect-wall-plane {
+  transform: rotateX(5deg) rotateY(-2deg) rotateZ(1deg);
+}
+
+/* Video frames, dealt out in depth */
+.frames {
+  perspective: 900px;
+}
+.frames-strip {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+.frame {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(56%, 280px);
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--border), 0 18px 32px -16px oklch(0 0 0 / 0.6);
+  --d: calc(var(--i) - 2);
+  transform: translate(-50%, -50%) translateX(calc(var(--d) * 24% - 6%)) translateZ(calc(var(--i) * 34px - 170px)) rotateY(-30deg);
+  transition: transform 600ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.lit:hover .frame {
+  transform: translate(-50%, -50%) translateX(calc(var(--d) * 28% - 6%)) translateZ(calc(var(--i) * 34px - 190px)) rotateY(-20deg);
+}
+
+/* Keycaps with real travel: the side of the key is its shadow */
+.keyboard {
+  transform: perspective(900px) rotateX(26deg);
+}
+.keycap {
+  height: 56px;
+  cursor: pointer;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--key) 78%, var(--background));
+  box-shadow: 0 7px 0 color-mix(in oklab, var(--key) 45%, black), 0 0 0 1px oklch(0 0 0 / 0.35), 0 16px 18px -6px oklch(0 0 0 / 0.45);
+  transition: transform 110ms var(--ease-out-soft), box-shadow 110ms var(--ease-out-soft);
+}
+.keycap > span {
+  display: flex;
+  height: 46px;
+  margin: 3px 5px 7px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: var(--key);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.14), 0 1px 0 oklch(0 0 0 / 0.12);
+  font-size: 15px;
+  font-weight: 600;
+}
+.keycap:is(:active, [data-down="true"]) {
+  transform: translateY(6px) !important;
+  box-shadow: 0 1px 0 color-mix(in oklab, var(--key) 45%, black), 0 0 0 1px oklch(0 0 0 / 0.35), 0 4px 6px -2px oklch(0 0 0 / 0.4);
+}
+.keycap[data-down="true"] > span {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+/* Closing: the canvas grid as a floor running to the horizon */
+.closing-floor {
+  position: absolute;
+  inset: 46% -40% -30%;
+  transform: perspective(520px) rotateX(62deg);
+  transform-origin: 50% 0;
+  mask-image: linear-gradient(transparent, #000 55%), linear-gradient(to right, transparent 12%, #000 35%, #000 65%, transparent 88%);
+  mask-composite: intersect;
 }
 
 input[type="number"]::-webkit-inner-spin-button,
@@ -306,7 +787,7 @@ input[type="number"] {
 .driver-popover.driver-tour {
   background: var(--popover);
   color: var(--foreground);
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 10px;
   box-shadow: var(--shadow-float);
   padding: 16px 18px;
@@ -387,12 +868,12 @@ input[type="number"] {
   font-family: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
 
   --dial-radius: var(--radius);
-  --dial-row-height: 30px;
+  --dial-row-height: 32px;
   --dial-row-gap: 6px;
 
-  --dial-surface: color-mix(in oklab, var(--foreground) 5%, transparent);
-  --dial-surface-hover: color-mix(in oklab, var(--foreground) 9%, transparent);
-  --dial-surface-active: color-mix(in oklab, var(--foreground) 12%, transparent);
+  --dial-surface: var(--well);
+  --dial-surface-hover: color-mix(in oklab, var(--foreground) 6%, var(--well));
+  --dial-surface-active: color-mix(in oklab, var(--foreground) 11%, var(--well));
   --dial-surface-subtle: color-mix(in oklab, var(--foreground) 7%, transparent);
 
   --dial-text-root: var(--foreground);
@@ -413,6 +894,28 @@ input[type="number"] {
   --dial-shadow: none;
   --dial-shadow-collapsed: none;
   --dial-shadow-dropdown: var(--shadow-float);
+}
+
+/* Rows are wells; what moves inside them is a key */
+.dialkit-root[data-theme] :is(.dialkit-slider, .dialkit-labeled-control, .dialkit-select-trigger, .dialkit-easing-viz, .dialkit-text-control, .dialkit-color-control) {
+  box-shadow: var(--well-shadow);
+}
+.dialkit-root[data-theme] .dialkit-segmented-pill {
+  background: var(--key);
+  box-shadow: var(--key-shadow);
+}
+/* The handle rests quietly so it never fights the label, then lights up in use */
+.dialkit-root[data-theme] .dialkit-slider-handle {
+  width: 2px;
+  height: 14px;
+  background: color-mix(in oklab, var(--foreground) 32%, transparent);
+  transition: background-color var(--duration-fast) var(--ease-out-soft);
+}
+.dialkit-root[data-theme] .dialkit-slider:is(:hover, :focus-visible, :active) .dialkit-slider-handle {
+  background: var(--ring);
+}
+.dialkit-root[data-theme] .dialkit-easing-curve {
+  stroke: var(--ring);
 }
 
 /* Instrument readouts in mono; labels one step down from the package default */
@@ -474,5 +977,65 @@ input[type="number"] {
   -webkit-backdrop-filter: none;
   padding: 0;
   /* Many lanes must not push the artboard out — the dock scrolls internally */
-  max-height: 45vh;
+  max-height: 32vh;
+}
+
+/* The transport above already plays, restarts and exports, so the dock shows
+   only what is unique to it: the ruler and the lanes. */
+.dialkit-timeline .dialkit-timeline-section {
+  --dial-timeline-label-w: 148px;
+  --dial-timeline-header-h: 0px;
+}
+.dialkit-timeline .dialkit-timeline-header {
+  display: none;
+}
+.dialkit-timeline .dialkit-timeline-ruler-row {
+  background: var(--card);
+}
+.dialkit-timeline .dialkit-timeline-row {
+  height: 30px;
+}
+.dialkit-timeline .dialkit-timeline-label {
+  display: block;
+  font-size: 12px;
+  line-height: 30px;
+}
+.dialkit-timeline .dialkit-timeline-lane {
+  background: var(--well);
+  box-shadow: var(--well-shadow);
+  border-radius: 6px;
+}
+.dialkit-timeline .dialkit-timeline-tick-medium {
+  background: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+}
+.dialkit-timeline :is(.dialkit-timeline-tick-label, .dialkit-timeline-clip-duration, .dialkit-timeline-playhead-flag) {
+  font-family: var(--font-jetbrainsMono), ui-monospace, monospace;
+  font-size: 10px;
+}
+/* Clip hues follow the track list: same order, same five-step cycle */
+.dialkit-timeline .dialkit-timeline-clip {
+  --hue: var(--chart-1);
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--hue) 78%, var(--well)) !important;
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.25);
+}
+.dialkit-timeline .dialkit-timeline-row:nth-child(5n + 3) .dialkit-timeline-clip { --hue: var(--chart-2); }
+.dialkit-timeline .dialkit-timeline-row:nth-child(5n + 4) .dialkit-timeline-clip { --hue: var(--chart-3); }
+.dialkit-timeline .dialkit-timeline-row:nth-child(5n + 5) .dialkit-timeline-clip { --hue: var(--chart-4); }
+.dialkit-timeline .dialkit-timeline-row:nth-child(5n + 6) .dialkit-timeline-clip { --hue: var(--chart-5); }
+.dialkit-timeline .dialkit-timeline-clip[data-selected] {
+  box-shadow: 0 0 0 2px var(--foreground);
+}
+.dialkit-timeline .dialkit-timeline-clip-duration {
+  color: oklch(0.2 0.02 200 / 0.75);
+}
+.dialkit-timeline .dialkit-timeline-playhead-stem {
+  background: var(--primary);
+}
+.dialkit-timeline .dialkit-timeline-playhead-flag {
+  border: 0;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  line-height: 18px;
+  box-shadow: none;
 }

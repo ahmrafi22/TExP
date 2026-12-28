@@ -1,435 +1,139 @@
-"use client"
+import type { ReactNode } from "react"
+import type { Metadata } from "next"
+import SiteFooter from "@/components/site-footer"
+import SiteHeader from "@/components/site-header"
+import Closing from "@/components/landing/closing"
+import CodeDemo, { type CodeSamples } from "@/components/landing/code-demo"
+import CurveDemo from "@/components/landing/curve-demo"
+import { DETAIL_ART } from "@/components/landing/details-art"
+import EffectWall from "@/components/landing/effect-wall"
+import Hero from "@/components/landing/hero"
+import LitGrid from "@/components/landing/lit-grid"
+import LiveStudio from "@/components/landing/live-studio"
+import SequenceDemo from "@/components/landing/sequence-demo"
+import { CalmDemo, FramesDemo, KeysDemo, LinkDemo, MineDemo } from "@/components/landing/small-demos"
+import { documentFromPreset } from "@/lib/document"
+import { EFFECTS } from "@/lib/effects"
+import { googleFonts } from "@/lib/fonts"
+import { ANIMATION_PRESETS } from "@/lib/presets"
+import { siteUrl } from "@/lib/site"
+import { TIMELINE_PRESETS } from "@/lib/timeline-presets"
+import { cn } from "@/lib/utils"
+import { generateCode } from "@/utils/code-generator"
 
-import { useRef, useCallback, useEffect } from "react"
-import { Play, RotateCcw, Trash2, Settings2, Sparkles, Paintbrush, Wand2, History, Layers, Undo2, Redo2, HelpCircle } from "lucide-react"
-import TexpLogo from "@/components/texp-logo"
-import PreviewCanvas, { PreviewCanvasRef } from "@/components/preview-canvas"
-import AnimationControls from "@/components/animation-controls"
-import SplitTextControls from "@/components/split-text-controls"
-import CustomCssControls from "@/components/custom-css-controls"
-import BackgroundControls from "@/components/background-controls"
-import PresetSelector from "@/components/preset-selector"
-import TextInput from "@/components/text-input"
-import CodeDialog from "@/components/code-dialog"
-import TimelineExportDialog from "@/components/timeline-export-dialog"
-import ThemeToggle from "@/components/theme-toggle"
-import HistoryPanel from "@/components/history-panel"
-import LayersPanel from "@/components/layers-panel"
-import ModeSwitcher from "@/components/mode-switcher"
-import TimelineCreator from "@/components/timeline-creator"
-import TimelineMobileWorkspace from "@/components/timeline-mobile-workspace"
-import OnboardingTour, { startTour } from "@/components/onboarding-tour"
-import { Button } from "@/components/ui/button"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Separator } from "@/components/ui/separator"
-import { Badge } from "@/components/ui/badge"
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
-import { usePlaygroundStore } from "@/store/use-playground-store"
-import { useShallow } from "zustand/react/shallow"
+export const metadata: Metadata = {
+  title: { absolute: "TExP: design GSAP text animations, export the code" },
+  alternates: { canonical: "/" },
+}
 
-export default function GSAPPlayground() {
-  const previewCanvasRef = useRef<PreviewCanvasRef>(null)
+const structuredData = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: "TExP",
+  url: siteUrl,
+  applicationCategory: "DesignApplication",
+  operatingSystem: "Any",
+  description: "Design text animations visually, then export them as GSAP code or video.",
+}
 
-  const {
-    isAnimating,
-    activeTab,
-    setActiveTab,
-    sidebarOpen,
-    setSidebarOpen,
-    splitTextEnabled,
-    backgroundType,
-    backgroundColorVal,
-    tweenType,
-    ease,
-    duration,
-    undo,
-    redo,
-    historyIndex,
-    history,
-    activeMode,
-  } = usePlaygroundStore(
-    useShallow((s) => ({
-      isAnimating: s.isAnimating,
-      activeTab: s.activeTab,
-      setActiveTab: s.setActiveTab,
-      sidebarOpen: s.sidebarOpen,
-      setSidebarOpen: s.setSidebarOpen,
-      splitTextEnabled: s.splitTextConfig.enabled,
-      backgroundType: s.backgroundConfig.type,
-      backgroundColorVal: s.backgroundConfig.color,
-      tweenType: s.animationConfig.tweenType,
-      ease: s.animationConfig.ease,
-      duration: s.animationConfig.duration,
-      undo: s.undo,
-      redo: s.redo,
-      historyIndex: s.historyIndex,
-      history: s.history,
-      activeMode: s.activeMode,
-    })),
-  )
+const sample = (framework: keyof CodeSamples) =>
+  generateCode({ ...documentFromPreset("page-turn", "Make it move")!, framework, language: framework === "react" ? "ts" : "js", playback: { trigger: "scroll", reducedMotion: true } }).complete
+const samples: CodeSamples = { react: sample("react"), vue: sample("vue"), vanilla: sample("vanilla") }
 
-  const resetAllSettings = usePlaygroundStore((s) => s.resetAllSettings)
-  const resetAnimationProperties = usePlaygroundStore((s) => s.resetAnimationProperties)
-  const resetCustomCSS = usePlaygroundStore((s) => s.resetCustomCSS)
+const DETAILS: { name: keyof typeof DETAIL_ART; facts: string[] }[] = [
+  { name: "Effects", facts: [`${ANIMATION_PRESETS.length} for a single line, ${TIMELINE_PRESETS.length} for whole title sequences`, "Move by letter, word or line, from any end, the centre or at random", "Masks, blur, skew, scale and 3D turns with real perspective"] },
+  { name: "Easing", facts: ["GSAP’s own eases, from power1 to elastic and bounce", "Your own curve, drawn by hand", "Springs with adjustable bounce"] },
+  { name: "Type", facts: [`${googleFonts.length} Google fonts, with the import written for you`, "Size, weight, spacing, colour, case and line height"] },
+  { name: "Code", facts: ["React, Vue or plain JavaScript, in JS or TypeScript", "Plays on load or on scroll, and single lines on hover too", "Plain GSAP, with nothing from TExP inside"] },
+  { name: "Video", facts: ["1920 × 1080, 1080 × 1080 or 1080 × 1920", "30 or 60 frames a second", "MP4, or WebM with a see-through background"] },
+  { name: "Your work", facts: ["Saved in your browser as you go", "Your own presets beside the built-in ones", "Share links that carry the whole animation"] },
+]
 
-  const handleResetAll = useCallback(() => {
-    resetAllSettings()
-    previewCanvasRef.current?.resetAnimation()
-  }, [resetAllSettings])
-
-  const handleResetAnimation = useCallback(() => {
-    resetAnimationProperties()
-    previewCanvasRef.current?.resetAnimation()
-  }, [resetAnimationProperties])
-
-  const playAnimation = useCallback(() => {
-    // The canvas owns the isAnimating flag (set/cleared around the real tween),
-    // so no artificial timers here — the button's disabled state follows it.
-    previewCanvasRef.current?.playAnimation()
-  }, [])
-
-  // Keyboard shortcut listener for Undo / Redo (text mode only — the timeline
-  // has its own shortcuts and no playground history)
-  useEffect(() => {
-    if (activeMode !== "text") return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "z") {
-        if (e.shiftKey) {
-          e.preventDefault()
-          redo()
-        } else {
-          e.preventDefault()
-          undo()
-        }
-      } else if ((e.metaKey || e.ctrlKey) && e.key === "y") {
-        e.preventDefault()
-        redo()
-      }
-    }
-    window.addEventListener("keydown", handleKeyDown)
-    return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [undo, redo, activeMode])
-
-  // Space → play (text mode), matching the timeline transport shortcut
-  useEffect(() => {
-    if (activeMode !== "text") return
-    const onKeyDown = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return
-      if (e.code === "Space") {
-        e.preventDefault()
-        previewCanvasRef.current?.playAnimation()
-      }
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [activeMode])
-
-  const canUndo = historyIndex > 0
-  const canRedo = historyIndex < history.length - 1
-
-  // Left Sidebar Content (Figma Left Panel) — 32px vertical icon rail + panel
-  const leftSidebarContent = (
-    <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-row flex-1 min-h-0 w-full">
-      <div id="tour-left-tabs" className="w-11 min-w-11 shrink-0 border-r border-border bg-background/70 flex flex-col items-center py-2.5">
-        <TabsList className="flex flex-col items-center gap-1.5 w-auto h-auto p-0 bg-transparent rounded-none">
-          <TabsTrigger
-            value="layers"
-            title="Layers panel"
-            aria-label="Layers"
-            className="h-8 w-8 p-0 rounded-md border border-transparent cursor-pointer text-muted-foreground transition-colors duration-150 hover:wash-9 hover:text-foreground data-[state=active]:border-muted-foreground/40 data-[state=active]:wash-12 data-[state=active]:text-foreground"
-          >
-            <Layers className="h-3.5 w-3.5" />
-          </TabsTrigger>
-          <TabsTrigger
-            value="presets"
-            title="Animation presets"
-            aria-label="Presets"
-            className="h-8 w-8 p-0 rounded-md border border-transparent cursor-pointer text-muted-foreground transition-colors duration-150 hover:wash-9 hover:text-foreground data-[state=active]:border-muted-foreground/40 data-[state=active]:wash-12 data-[state=active]:text-foreground"
-          >
-            <Wand2 className="h-3.5 w-3.5" />
-          </TabsTrigger>
-          <TabsTrigger
-            value="history"
-            title="Action history"
-            aria-label="History"
-            className="h-8 w-8 p-0 rounded-md border border-transparent cursor-pointer text-muted-foreground transition-colors duration-150 hover:wash-9 hover:text-foreground data-[state=active]:border-muted-foreground/40 data-[state=active]:wash-12 data-[state=active]:text-foreground"
-          >
-            <History className="h-3.5 w-3.5" />
-          </TabsTrigger>
-        </TabsList>
-      </div>
-
-      <div className="flex-1 min-w-0 min-h-0 overflow-hidden">
-        <TabsContent value="layers" className="h-full m-0 data-[state=active]:flex flex-col">
-          <LayersPanel />
-        </TabsContent>
-        <TabsContent value="presets" className="h-full m-0 data-[state=active]:flex flex-col overflow-hidden">
-          <div className="flex items-center justify-between px-3.5 py-3 border-b border-border shrink-0">
-            <div>
-              <div className="flex items-center gap-2">
-                <Wand2 className="h-3.5 w-3.5 text-muted-foreground" />
-                <h3 className="text-[10px] font-mono font-semibold uppercase tracking-widest text-foreground">Animation Presets</h3>
-              </div>
-              <p className="mt-1 text-[11px] text-muted-foreground">Apply and preview a motion recipe</p>
-            </div>
-            <span className="font-mono text-[9px] text-muted-foreground tnum">AUTO PLAY</span>
-          </div>
-          <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-3 py-3">
-            <PresetSelector canvasRef={previewCanvasRef} />
-          </div>
-        </TabsContent>
-        <TabsContent value="history" className="h-full m-0 data-[state=active]:flex flex-col">
-          <HistoryPanel />
-        </TabsContent>
-      </div>
-    </Tabs>
-  )
-
-  // Right Inspector Content (Figma Right Panel)
-  const rightInspectorContent = (
-    <Tabs defaultValue="animate" className="flex flex-col flex-1 min-h-0">
-      <div className="px-3 pt-3 pb-0">
-        <TabsList className="w-full grid grid-cols-2 gap-1 bg-muted/25 border border-ring/45 rounded-lg p-1 h-auto">
-          <TabsTrigger
-            value="animate"
-            title="Tween, easing and split-text controls"
-            className="h-10 rounded-md border cursor-pointer text-xs font-medium text-muted-foreground border-border bg-muted/50 transition-colors duration-150 hover:bg-accent hover:text-foreground hover:border-muted-foreground/40 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:font-semibold data-[state=active]:border-ring/70 data-[state=active]:shadow-[inset_0_-2px_0_0_var(--primary)] data-[state=active]:[&>svg]:text-ring"
-          >
-            <Sparkles className="h-4 w-4" />
-            Animation &amp; Split
-          </TabsTrigger>
-          <TabsTrigger
-            value="design"
-            title="Typography and artboard background"
-            className="h-10 rounded-md border cursor-pointer text-xs font-medium text-muted-foreground border-border bg-muted/50 transition-colors duration-150 hover:bg-accent hover:text-foreground hover:border-muted-foreground/40 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:font-semibold data-[state=active]:border-ring/70 data-[state=active]:shadow-[inset_0_-2px_0_0_var(--primary)] data-[state=active]:[&>svg]:text-ring"
-          >
-            <Paintbrush className="h-4 w-4" />
-            Style &amp; Background
-          </TabsTrigger>
-        </TabsList>
-      </div>
-
-      <TabsContent value="animate" className="flex-1 overflow-y-auto custom-scrollbar mt-0 px-4 py-5 space-y-6">
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-[11px] font-mono font-semibold uppercase tracking-[0.08em] text-foreground">GSAP Animation</h3>
-              <p className="text-[9px] text-muted-foreground font-medium leading-none mt-1">Control tweens and easing curves</p>
-            </div>
-            <Button onClick={handleResetAnimation} size="sm" variant="ghost" className="h-7 px-2.5 text-[10px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-colors rounded-md">
-              <RotateCcw className="h-3 w-3 mr-1.5" /> Reset
-            </Button>
-          </div>
-          <AnimationControls />
-        </div>
-        <Separator className="bg-border/50" />
-        <div>
-          <div className="flex items-center gap-2.5 mb-4">
-            <div>
-              <div className="flex items-center gap-1.5">
-                <h3 className="text-[11px] font-mono font-semibold uppercase tracking-[0.08em] text-foreground">Split Text Engine</h3>
-                {splitTextEnabled && <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 bg-primary/10 text-ring border-primary/30 rounded font-mono font-semibold">ACTIVE</Badge>}
-              </div>
-              <p className="text-[9px] text-muted-foreground font-medium leading-none mt-1">Divide typography into sub-elements</p>
-            </div>
-          </div>
-          <SplitTextControls />
-        </div>
-      </TabsContent>
-
-      <TabsContent value="design" className="flex-1 overflow-y-auto custom-scrollbar mt-0 px-4 py-5 space-y-6">
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-[11px] font-mono font-semibold uppercase tracking-[0.08em] text-foreground">Typography &amp; CSS</h3>
-              <p className="text-[9px] text-muted-foreground font-medium leading-none mt-1">Customize font scales and attributes</p>
-            </div>
-            <Button onClick={resetCustomCSS} size="sm" variant="ghost" className="h-7 px-2.5 text-[10px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-colors rounded-md">
-              <RotateCcw className="h-3 w-3 mr-1.5" /> Reset
-            </Button>
-          </div>
-          <CustomCssControls />
-        </div>
-        <Separator className="bg-border/50" />
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-[11px] font-mono font-semibold uppercase tracking-[0.08em] text-foreground">Artboard Background</h3>
-              <p className="text-[9px] text-muted-foreground font-medium leading-none mt-1">Define backdrop fills and templates</p>
-            </div>
-          </div>
-          <BackgroundControls />
-        </div>
-      </TabsContent>
-    </Tabs>
-  )
-
+export default function LandingPage() {
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-background select-none">
-      <OnboardingTour />
-      {/* Figma Top Header Bar */}
-      <header className="relative h-12 min-h-[3rem] flex items-center justify-between px-3 border-b border-border bg-card z-50">
-        <div id="tour-header" className="flex items-center gap-3">
-          <TexpLogo className="h-6 w-auto text-foreground" />
-          <div className="h-4 w-px bg-border" />
-          <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono tnum text-muted-foreground">v0.7.0</span>
-        </div>
+    <div className="flex min-h-dvh flex-col overflow-x-clip">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
+      <SiteHeader />
+      <main className="flex-1">
+        <Hero effectCount={EFFECTS.length} />
+        <LiveStudio />
 
-        {/* Centered workspace mode switcher — true navbar center (desktop) */}
-        <div id="tour-mode" className="hidden lg:block absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10">
-          <ModeSwitcher />
-        </div>
-
-        {/* Right Header Actions */}
-        <div id="tour-header-actions" className="flex items-center gap-2">
-          {/* Undo / Redo — directly left of the code buttons (text mode only) */}
-          {activeMode === "text" && (
-            <div className="hidden md:flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={undo}
-                disabled={!canUndo}
-                className="h-7 w-7 p-0"
-                title="Undo (Ctrl+Z)"
-              >
-                <Undo2 className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={redo}
-                disabled={!canRedo}
-                className="h-7 w-7 p-0"
-                title="Redo (Ctrl+Y)"
-              >
-                <Redo2 className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          )}
-          {activeMode === "text" ? <CodeDialog /> : <TimelineExportDialog />}
-          <ThemeToggle />
-
-          {/* Replay the onboarding tour */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 rounded-lg"
-            onClick={() => startTour()}
-            title="Take the tour"
-            aria-label="Replay onboarding tour"
-          >
-            <HelpCircle className="h-4 w-4" />
-          </Button>
-
-          {/* Mobile Settings Drawer */}
-          <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
-            <SheetTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9 w-9 p-0 lg:hidden" aria-label="Open workspace panels">
-                <Settings2 className="h-4 w-4" />
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="right" className="w-[90vw] sm:w-[440px] p-0 flex flex-col">
-              <SheetHeader className="px-5 pt-4 pb-0 text-left">
-                <SheetTitle className="text-sm font-semibold flex items-center gap-2">
-                  <Settings2 className="h-4 w-4" />
-                  {activeMode === "text" ? "Text workspace" : "Timeline workspace"}
-                </SheetTitle>
-              </SheetHeader>
-              <div className="lg:hidden px-5 pt-3">
-                <ModeSwitcher />
-              </div>
-              <div className="flex-1 flex flex-col min-h-0">
-                {activeMode === "text" ? (
-                  <Tabs defaultValue="inspector" className="flex min-h-0 flex-1 flex-col">
-                    <TabsList className="mx-4 mt-3 grid h-auto grid-cols-2 gap-1 rounded-lg border border-border bg-muted/25 p-1">
-                      <TabsTrigger value="library" className="h-9 rounded-md text-xs">Library</TabsTrigger>
-                      <TabsTrigger value="inspector" className="h-9 rounded-md text-xs">Inspector</TabsTrigger>
-                    </TabsList>
-                    <TabsContent value="library" className="mt-3 min-h-0 flex-1 overflow-hidden data-[state=active]:flex">
-                      {leftSidebarContent}
-                    </TabsContent>
-                    <TabsContent value="inspector" className="mt-0 min-h-0 flex-1 overflow-hidden data-[state=active]:flex data-[state=active]:flex-col">
-                      {rightInspectorContent}
-                    </TabsContent>
-                  </Tabs>
-                ) : (
-                  <TimelineMobileWorkspace />
-                )}
-              </div>
-            </SheetContent>
-          </Sheet>
-        </div>
-      </header>
-
-      {activeMode === "text" ? (
-        <>
-      {/* Figma 3-Column Workspace Layout */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Left Sidebar — vertical icon rail + Layers / Presets / History panel */}
-        <div className="hidden lg:flex w-78 min-w-78 border-r border-border bg-card flex-row">
-          {leftSidebarContent}
-        </div>
-
-        {/* Center Canvas — full-bleed, borderless artboard */}
-        <div id="tour-canvas" className="flex-1 min-h-0 relative">
-          {/* Top text input bar */}
-          <div id="tour-text-input" className="absolute top-3 left-1/2 -translate-x-1/2 z-20 w-[85%] sm:w-[420px]">
-            <TextInput />
+        <section id="inside" aria-labelledby="inside-title" className="mx-auto max-w-6xl scroll-mt-20 px-4 pt-32 sm:px-6 sm:pt-44">
+          <div className="grid gap-4 md:grid-cols-[1.3fr_1fr] md:items-end">
+            <h2 id="inside-title" className="text-balance text-[clamp(2.1rem,5vw,3.5rem)] font-bold leading-[1.02] tracking-[-0.04em]">Everything in the box works. Try it.</h2>
+            <p className="max-w-[44ch] text-pretty text-[15px] leading-relaxed text-muted-foreground">These aren&apos;t pictures. Hover the effects, drag the curve, scrub the timeline and copy the code.</p>
           </div>
 
-          <PreviewCanvas ref={previewCanvasRef} />
+          <LitGrid className="mt-10 grid gap-3 sm:grid-cols-2 lg:auto-rows-[332px] lg:grid-cols-6">
+            <Tile className="min-h-[520px] sm:col-span-2 lg:col-span-4 lg:row-span-2 lg:min-h-0" title={`${ANIMATION_PRESETS.length} effects that show themselves`} demo={<EffectWall />}>
+              Letters come out from behind masks, swing on hinges and settle like real objects. Hover a name to see it move, or open it for the code.
+            </Tile>
+            <Tile className="min-h-[380px] lg:col-span-2 lg:min-h-0" title="Draw the easing" demo={<CurveDemo />}>
+              Drag a handle. Wide gaps are fast, tight ones are slow.
+            </Tile>
+            <Tile className="min-h-[320px] lg:col-span-2 lg:min-h-0" title="Kind to every visitor" demo={<CalmDemo />}>
+              Exported code can skip the motion for people whose system asks for less of it.
+            </Tile>
 
-          {/* Floating transport bar — the one pill-shaped element in the system */}
-          <div id="tour-transport" className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-card/95 backdrop-blur-md border border-border px-4 py-2 rounded-full shadow-float">
-            <Button
-              onClick={playAnimation}
-              disabled={isAnimating}
-              size="sm"
-              title="Play (Space)"
-              className="h-9 px-4 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold gap-1.5 transition-colors"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              Play
-            </Button>
-            <div className="h-4 w-px bg-border" />
-            <Button
-              onClick={handleResetAnimation}
-              size="sm"
-              variant="ghost"
-              className="h-8 px-3 rounded-full text-xs gap-1 text-muted-foreground hover:text-foreground hover:bg-muted"
-              title="Reset animation properties"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset motion
-            </Button>
-            <Button
-              onClick={handleResetAll}
-              size="sm"
-              variant="ghost"
-              className="h-8 px-3 rounded-full text-xs text-destructive hover:text-destructive hover:bg-destructive/10 gap-1"
-              title="Clear all settings"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Reset all
-            </Button>
-            <div className="h-4 w-px bg-border hidden sm:block" />
-            <span className="hidden xl:inline text-[11px] text-muted-foreground font-mono tnum">
-              {tweenType} · {ease} · {duration}s
-            </span>
-          </div>
-        </div>
+            <Tile className="min-h-[460px] sm:col-span-2 sm:min-h-[340px] lg:col-span-4 lg:min-h-0" title="Whole title sequences, on one timeline" demo={<SequenceDemo />}>
+              Give every line its own words, type, place and start. Begin with one of {TIMELINE_PRESETS.length} finished sequences and drag the lanes to scrub.
+            </Tile>
+            <Tile className="min-h-[520px] sm:col-span-2 lg:col-span-2 lg:row-span-2 lg:min-h-0" title="Code you’d have written" demo={<CodeDemo samples={samples} />}>
+              Readable GSAP for React, Vue or plain JavaScript, in JS or TypeScript. Choose whether it plays on load, on scroll or on hover.
+            </Tile>
+            <Tile className="min-h-[320px] lg:col-span-2 lg:min-h-0" title="Or take the video" demo={<FramesDemo />}>
+              MP4 at up to 60 frames a second, in wide, square or tall. WebM keeps the background see-through.
+            </Tile>
+            <Tile className="min-h-[320px] lg:col-span-2 lg:min-h-0" title="Send it as a link" demo={<LinkDemo />}>
+              The animation travels inside the address itself. Whoever opens it gets their own copy to edit.
+            </Tile>
 
-        {/* Right Sidebar Inspector */}
-        <div className="hidden lg:flex w-[340px] min-w-[340px] border-l border-border bg-card flex-col">
-          {rightInspectorContent}
-        </div>
-      </div>
-        </>
-      ) : (
-        <TimelineCreator />
-      )}
+            <Tile className="min-h-[320px] lg:col-span-3 lg:min-h-0" title="Keep the ones you like" demo={<MineDemo />}>
+              Save any effect or sequence as your own preset. They sit above the built-in ones and stay in your browser.
+            </Tile>
+            <Tile className="min-h-[340px] lg:col-span-3 lg:min-h-0" title="Fast under your fingers" demo={<KeysDemo />}>
+              Play, undo, duplicate and search without leaving the keyboard. Press a key and see.
+            </Tile>
+          </LitGrid>
+        </section>
+
+        <section id="details" aria-labelledby="details-title" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-32 sm:px-6 sm:py-44">
+          <h2 id="details-title" className="text-[clamp(2.1rem,5vw,3.5rem)] font-bold leading-[1.02] tracking-[-0.04em]">The details</h2>
+          <dl className="mt-10 grid gap-x-16 lg:grid-cols-2">
+            {DETAILS.map(({ name, facts }) => {
+              const Drawing = DETAIL_ART[name]
+              return (
+                <div key={name} className="flex flex-col border-t border-border pb-14 pt-8">
+                  <dt>
+                    <Drawing />
+                    <span className="mt-6 block text-xl font-semibold tracking-tight">{name}</span>
+                  </dt>
+                  <dd className="mt-2.5">
+                    <ul className="flex flex-col gap-1.5 text-[15px] leading-relaxed text-muted-foreground">
+                      {facts.map((fact) => <li key={fact}>{fact}</li>)}
+                    </ul>
+                  </dd>
+                </div>
+              )
+            })}
+          </dl>
+        </section>
+
+        <Closing />
+      </main>
+      <SiteFooter />
     </div>
+  )
+}
+
+function Tile({ title, demo, className, children }: { title: string; demo: ReactNode; className?: string; children: ReactNode }) {
+  return (
+    <article className={cn("lit settle relative flex flex-col overflow-hidden rounded-xl bg-card shadow-[0_0_0_1px_var(--border)]", className)}>
+      <div className="relative min-h-0 flex-1">{demo}</div>
+      <div className="relative shrink-0 p-5">
+        <h3 className="text-[17px] font-semibold tracking-tight">{title}</h3>
+        <p className="mt-1.5 max-w-[62ch] text-pretty text-[13.5px] leading-relaxed text-muted-foreground">{children}</p>
+      </div>
+    </article>
   )
 }

@@ -1,72 +1,23 @@
 import { create } from "zustand"
 import type { AnimationConfig, BackgroundConfig, SplitTextConfig, HistoryEntry } from "@/types/animation"
 import { ANIMATION_PRESETS } from "@/lib/presets"
+import {
+  defaultAnimationConfig,
+  defaultBackgroundConfig,
+  defaultPreviewText,
+  defaultSplitTextConfig,
+  resolvePreset,
+} from "@/lib/defaults"
+import { useLibraryStore } from "@/store/use-library-store"
+import { describeHistoryChanges, diffHistoryState, type HistorySnapshot } from "@/lib/history-diff"
 
-// ── Default values ─────────────────────────────────────────────────────────────
-
-export const defaultAnimationConfig: AnimationConfig = {
-  x: 0,
-  y: 0,
-  scale: 1,
-  rotation: 0,
-  rotationX: 0,
-  rotationY: 0,
-  skewX: 0,
-  skewY: 0,
-  opacity: 1,
-  duration: 1,
-  delay: 0,
-  ease: "power1.out",
-  customEase: { type: "easing", ease: [0.25, 0.1, 0.25, 1] },
-  tweenType: "to",
-  stagger: 0,
-  repeat: 0,
-  yoyo: false,
-  filter: { type: "blur", value: 0 },
-  fromValues: {
-    x: 0,
-    y: 0,
-    scale: 1,
-    rotation: 0,
-    rotationX: 0,
-    rotationY: 0,
-    skewX: 0,
-    skewY: 0,
-    opacity: 1,
-    filter: { type: "blur", value: 0 },
-  },
-  customStyles: {
-    fontSize: "4xl",
-    fontFamily: "inherit",
-    fontWeight: "bold",
-    letterSpacing: "normal",
-    background: "transparent",
-    color: "inherit",
-    textDecoration: "none",
-    textTransform: "none",
-    lineHeight: "normal",
-    overflowHidden: false,
-    containerOverflow: false,
-  },
-}
-
-export const defaultBackgroundConfig: BackgroundConfig = {
-  type: "solid",
-  color: "auto",
-  gradient: {
-    type: "linear",
-    colors: ["#667eea", "#764ba2"],
-    direction: "to right",
-  },
-  image: null,
-}
-
-export const defaultSplitTextConfig: SplitTextConfig = {
-  enabled: false,
-  type: "chars",
-  stagger: 0.1,
-  staggerFrom: "start",
-}
+// The defaults live outside the store so server-rendered pages can use them.
+export {
+  defaultAnimationConfig,
+  defaultBackgroundConfig,
+  defaultPreviewText,
+  defaultSplitTextConfig,
+} from "@/lib/defaults"
 
 // ── Store types ────────────────────────────────────────────────────────────────
 
@@ -102,12 +53,19 @@ interface PlaygroundState {
   setActiveTab: (tab: string) => void
   setSidebarOpen: (open: boolean) => void
   setActiveMode: (mode: "text" | "timeline") => void
+  hydrateDocument: (doc: {
+    text: string
+    animationConfig: AnimationConfig
+    backgroundConfig: BackgroundConfig
+    splitTextConfig: SplitTextConfig
+    activePresetId: string | null
+  }, label: string) => void
 
   // history actions
   _flushPendingTextHistory: () => void
   _pendingTextRecord?: boolean
   _textHistoryTimer?: ReturnType<typeof setTimeout> | null
-  _recordHistory: (label: string, newState: { text: string; animationConfig: AnimationConfig; backgroundConfig: BackgroundConfig; splitTextConfig: SplitTextConfig }) => void
+  _recordHistory: (newState: HistorySnapshot, explicitLabel?: string, presetId?: string | null) => void
   undo: () => void
   redo: () => void
   jumpToHistory: (index: number) => void
@@ -122,6 +80,7 @@ interface PlaygroundState {
 
 const MAX_HISTORY = 30
 const TEXT_HISTORY_DEBOUNCE_MS = 600
+const HISTORY_COALESCE_MS = 700
 
 function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -131,7 +90,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   // initial state
   // Deep-clone defaults so nested objects (fromValues, customStyles, filter,
   // gradient) are never shared with the module-level constants.
-  text: "Hello GSAP!",
+  text: defaultPreviewText,
   animationConfig: deepClone(defaultAnimationConfig),
   backgroundConfig: deepClone(defaultBackgroundConfig),
   splitTextConfig: { ...defaultSplitTextConfig },
@@ -149,7 +108,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       timestamp: Date.now(),
       label: "Initial state",
       state: {
-        text: "Hello GSAP!",
+        text: defaultPreviewText,
         animationConfig: deepClone(defaultAnimationConfig),
         backgroundConfig: deepClone(defaultBackgroundConfig),
         splitTextConfig: { ...defaultSplitTextConfig },
@@ -172,7 +131,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     }
     if (s._pendingTextRecord) {
       s._pendingTextRecord = false
-      s._recordHistory("Update text", {
+      s._recordHistory({
         text: s.text,
         animationConfig: s.animationConfig,
         backgroundConfig: s.backgroundConfig,
@@ -181,19 +140,59 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     }
   },
 
-  // helper to record history
-  _recordHistory: (label, newState) => {
+  // helper to record history. Identical values are ignored. A drag of the
+  // same fields rewrites the latest step instead of adding one per tick.
+  _recordHistory: (newState, explicitLabel, presetId) => {
     ;(get() as PlaygroundState & { _flushPendingTextHistory: () => void })._flushPendingTextHistory()
     const { history, historyIndex } = get()
-    const sliced = history.slice(0, historyIndex + 1)
-    if (sliced.length >= MAX_HISTORY) {
-      sliced.shift()
+    const current = history[historyIndex]
+    if (!current) return
+
+    const changes = diffHistoryState(current.state, newState)
+    if (!explicitLabel && changes.length === 0) return
+
+    const described = describeHistoryChanges(changes)
+    const now = Date.now()
+    const atTip = historyIndex === history.length - 1
+    const canCoalesce =
+      !explicitLabel &&
+      atTip &&
+      historyIndex > 0 &&
+      !!current.coalesceKey &&
+      current.coalesceKey === described.coalesceKey &&
+      now - current.timestamp < HISTORY_COALESCE_MS
+
+    if (canCoalesce) {
+      const origin = history[historyIndex - 1].state
+      const originChanges = diffHistoryState(origin, newState)
+      if (originChanges.length === 0) {
+        set({ history: history.slice(0, historyIndex), historyIndex: historyIndex - 1 })
+        return
+      }
+      const fromOrigin = describeHistoryChanges(originChanges)
+      const nextHistory = history.slice()
+      nextHistory[historyIndex] = {
+        ...current,
+        timestamp: now,
+        label: fromOrigin.label,
+        detail: fromOrigin.detail,
+        coalesceKey: fromOrigin.coalesceKey,
+        state: deepClone(newState),
+      }
+      set({ history: nextHistory })
+      return
     }
+
+    const sliced = history.slice(0, historyIndex + 1)
+    if (sliced.length >= MAX_HISTORY) sliced.shift()
     const entry: HistoryEntry = {
       id: Math.random().toString(36).substring(2, 9),
-      timestamp: Date.now(),
-      label,
-      state: JSON.parse(JSON.stringify(newState)),
+      timestamp: now,
+      label: explicitLabel ?? described.label,
+      detail: described.detail || undefined,
+      coalesceKey: explicitLabel ? undefined : described.coalesceKey,
+      presetId: presetId === undefined ? get().activePresetId : presetId,
+      state: deepClone(newState),
     }
     set({
       history: [...sliced, entry],
@@ -212,34 +211,74 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     }, TEXT_HISTORY_DEBOUNCE_MS)
   },
 
-  setAnimationConfig: (animationConfig, label = "Update animation properties") => {
+  setAnimationConfig: (animationConfig, label) => {
     const state = get()
+    if (JSON.stringify(state.animationConfig) === JSON.stringify(animationConfig)) return
     const newState = { text: state.text, animationConfig, backgroundConfig: state.backgroundConfig, splitTextConfig: state.splitTextConfig }
-    state._recordHistory(label, newState)
+    state._recordHistory(newState, label)
     set({ animationConfig })
   },
 
-  setBackgroundConfig: (backgroundConfig, label = "Update background") => {
+  setBackgroundConfig: (backgroundConfig, label) => {
     const state = get()
+    if (JSON.stringify(state.backgroundConfig) === JSON.stringify(backgroundConfig)) return
     const newState = { text: state.text, animationConfig: state.animationConfig, backgroundConfig, splitTextConfig: state.splitTextConfig }
-    state._recordHistory(label, newState)
+    state._recordHistory(newState, label)
     set({ backgroundConfig })
   },
 
-  setSplitTextConfig: (splitTextConfig, label = "Update split text") => {
+  setSplitTextConfig: (splitTextConfig, label) => {
     const state = get()
+    if (JSON.stringify(state.splitTextConfig) === JSON.stringify(splitTextConfig)) return
     const newState = { text: state.text, animationConfig: state.animationConfig, backgroundConfig: state.backgroundConfig, splitTextConfig }
-    state._recordHistory(label, newState)
+    state._recordHistory(newState, label)
     set({ splitTextConfig })
   },
 
-  setActivePresetId: (id) => set({ activePresetId: id }),
+  // The current step remembers it too, so undo and redo keep the right tile marked
+  setActivePresetId: (id) => {
+    get()._flushPendingTextHistory()
+    set((s) => ({
+      activePresetId: id,
+      history: s.history.map((entry, i) => (i === s.historyIndex ? { ...entry, presetId: id } : entry)),
+    }))
+  },
   setIsAnimating: (val) => set({ isAnimating: val }),
   setSelectedFramework: (fw) => set({ selectedFramework: fw }),
   setSelectedLanguage: (lang) => set({ selectedLanguage: lang }),
   setActiveTab: (tab) => set({ activeTab: tab }),
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
   setActiveMode: (mode) => set({ activeMode: mode }),
+
+  hydrateDocument: (doc, label) => {
+    const current = get()
+    if (current._textHistoryTimer) {
+      clearTimeout(current._textHistoryTimer)
+      current._textHistoryTimer = null
+    }
+    current._pendingTextRecord = false
+    const snapshot = {
+      text: doc.text,
+      animationConfig: deepClone(doc.animationConfig),
+      backgroundConfig: deepClone(doc.backgroundConfig),
+      splitTextConfig: deepClone(doc.splitTextConfig),
+    }
+    set({
+      ...snapshot,
+      activePresetId: doc.activePresetId,
+      isAnimating: false,
+      history: [
+        {
+          id: "opened",
+          timestamp: Date.now(),
+          label,
+          presetId: doc.activePresetId,
+          state: snapshot,
+        },
+      ],
+      historyIndex: 0,
+    })
+  },
 
   // History navigation
   undo: () => {
@@ -249,6 +288,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       const target = history[historyIndex - 1]
       set({
         historyIndex: historyIndex - 1,
+        activePresetId: target.presetId ?? null,
         text: target.state.text,
         animationConfig: deepClone(target.state.animationConfig),
         backgroundConfig: deepClone(target.state.backgroundConfig),
@@ -264,6 +304,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       const target = history[historyIndex + 1]
       set({
         historyIndex: historyIndex + 1,
+        activePresetId: target.presetId ?? null,
         text: target.state.text,
         animationConfig: deepClone(target.state.animationConfig),
         backgroundConfig: deepClone(target.state.backgroundConfig),
@@ -279,6 +320,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       const target = history[index]
       set({
         historyIndex: index,
+        activePresetId: target.presetId ?? null,
         text: target.state.text,
         animationConfig: deepClone(target.state.animationConfig),
         backgroundConfig: deepClone(target.state.backgroundConfig),
@@ -294,6 +336,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       id: "reset-" + Date.now(),
       timestamp: Date.now(),
       label: "Reset history",
+      presetId: state.activePresetId,
       state: {
         text: state.text,
         animationConfig: JSON.parse(JSON.stringify(state.animationConfig)),
@@ -306,30 +349,15 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
 
   // compound actions
   applyPreset: (presetId) => {
-    const preset = ANIMATION_PRESETS.find((p) => p.id === presetId)
+    const preset =
+      ANIMATION_PRESETS.find((p) => p.id === presetId) ??
+      useLibraryStore.getState().effects.find((p) => p.id === presetId)
     if (!preset) return
 
     const state = get()
 
-    const newAnimConfig: AnimationConfig = {
-      ...defaultAnimationConfig,
-      ...preset.animationConfig,
-      filter: preset.animationConfig.filter ?? deepClone(defaultAnimationConfig.filter),
-      fromValues: preset.animationConfig.fromValues
-        ? deepClone(preset.animationConfig.fromValues)
-        : deepClone(defaultAnimationConfig.fromValues),
-      customStyles: {
-        ...state.animationConfig.customStyles,
-        ...(preset.animationConfig.customStyles ?? {}),
-      },
-    }
-
-    const newSplitConfig: SplitTextConfig = {
-      enabled: preset.splitTextConfig.enabled ?? false,
-      type: preset.splitTextConfig.type ?? "chars",
-      stagger: preset.splitTextConfig.stagger ?? 0.1,
-      staggerFrom: preset.splitTextConfig.staggerFrom ?? "start",
-    }
+    const { animationConfig: newAnimConfig, splitTextConfig: newSplitConfig } =
+      resolvePreset(preset, state.animationConfig.customStyles)
 
     const newState = {
       text: state.text,
@@ -338,7 +366,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       splitTextConfig: newSplitConfig,
     }
 
-    state._recordHistory(`Apply preset: ${preset.name}`, newState)
+    state._recordHistory(newState, preset.name, presetId)
 
     set({
       animationConfig: newAnimConfig,
@@ -350,12 +378,12 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   resetAllSettings: () => {
     const state = get()
     const defState = {
-      text: "Hello GSAP!",
+      text: defaultPreviewText,
       animationConfig: deepClone(defaultAnimationConfig),
       backgroundConfig: deepClone(defaultBackgroundConfig),
       splitTextConfig: { ...defaultSplitTextConfig },
     }
-    state._recordHistory("Reset all settings", defState)
+    state._recordHistory(defState, "Reset all", null)
     set({
       ...defState,
       isAnimating: false,
@@ -365,37 +393,9 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
 
   resetAnimationProperties: () => {
     const state = get()
-    const newAnimConfig = {
-      ...state.animationConfig,
-      x: 0,
-      y: 0,
-      scale: 1,
-      rotation: 0,
-      rotationX: 0,
-      rotationY: 0,
-      skewX: 0,
-      skewY: 0,
-      opacity: 1,
-      duration: 1,
-      delay: 0,
-      ease: "power1.out",
-      tweenType: "to" as const,
-      stagger: 0,
-      repeat: 0,
-      yoyo: false,
-      filter: { type: "blur" as const, value: 0 },
-      fromValues: {
-        x: 0,
-        y: 0,
-        scale: 1,
-        rotation: 0,
-        rotationX: 0,
-        rotationY: 0,
-        skewX: 0,
-        skewY: 0,
-        opacity: 1,
-        filter: { type: "blur" as const, value: 0 },
-      },
+    const newAnimConfig: AnimationConfig = {
+      ...deepClone(defaultAnimationConfig),
+      customStyles: state.animationConfig.customStyles,
     }
     const newState = {
       text: state.text,
@@ -403,7 +403,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       backgroundConfig: state.backgroundConfig,
       splitTextConfig: { ...defaultSplitTextConfig },
     }
-    state._recordHistory("Reset animation properties", newState)
+    state._recordHistory(newState, "Reset motion", null)
     set({
       animationConfig: newAnimConfig,
       splitTextConfig: { ...defaultSplitTextConfig },
@@ -424,7 +424,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       backgroundConfig: state.backgroundConfig,
       splitTextConfig: state.splitTextConfig,
     }
-    state._recordHistory("Reset typography/CSS", newState)
+    state._recordHistory(newState, "Reset type")
     set({
       animationConfig: newAnimConfig,
     })

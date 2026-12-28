@@ -1,10 +1,7 @@
 import { create } from "zustand"
 import type { TimelineItem, TimelineLabel, TimelinePos, TimelineProject } from "@/types/timeline"
 import { computeLayout } from "@/utils/timeline-builder"
-import {
-  defaultAnimationConfig,
-  defaultSplitTextConfig,
-} from "@/store/use-playground-store"
+import { defaultAnimationConfig, defaultPreviewText, defaultSplitTextConfig } from "@/lib/defaults"
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -48,7 +45,7 @@ function defaultProject(): TimelineProject {
   const intro = makeItem(
     {
       label: "Intro · Bounce In",
-      text: "Hello GSAP!",
+      text: defaultPreviewText,
       animation: {
         ...clone(defaultAnimationConfig),
         tweenType: "from",
@@ -68,7 +65,7 @@ function defaultProject(): TimelineProject {
   const sequel = makeItem(
     {
       label: "Sequel · Slide Up",
-      text: "Composed with the Timeline Creator",
+      text: defaultPreviewText,
       animation: {
         ...clone(defaultAnimationConfig),
         tweenType: "from",
@@ -169,6 +166,11 @@ export const emptyProject = (): TimelineProject => ({
 interface TimelineProjectState {
   project: TimelineProject
   revision: number // bumped on every data mutation → controls GSAP rebuilds
+  past: TimelineProject[]
+  future: TimelineProject[]
+
+  undo: () => void
+  redo: () => void
 
   // Item CRUD
   addItem: (item: Omit<TimelineItem, "id" | "order">) => string
@@ -190,19 +192,66 @@ interface TimelineProjectState {
   resetProject: () => void
   clearProject: () => void
   loadProject: (project: TimelineProject) => void
+  /** Opens a project as a fresh start: nothing before it to undo into. */
+  openProject: (project: TimelineProject) => void
+  /** Records which saved preset the project is. Not an edit, so there's nothing to undo. */
+  nameProject: (id: string, name: string) => void
 }
 
-function mutate(state: TimelineProjectState, fn: (draft: TimelineProject) => void): Partial<TimelineProjectState> {
+const MAX_HISTORY = 50
+const COALESCE_MS = 700
+let lastStep = { key: "", at: 0 }
+
+/**
+ * Commits a new project and remembers the one before it. Steps that share a
+ * key within a short pause (a slider drag, typing) count as a single undo.
+ */
+function commit(state: TimelineProjectState, project: TimelineProject, key = ""): Partial<TimelineProjectState> {
+  const now = Date.now()
+  const continues = key !== "" && key === lastStep.key && now - lastStep.at < COALESCE_MS && state.past.length > 0
+  lastStep = { key, at: now }
+  return {
+    project,
+    revision: state.revision + 1,
+    past: continues ? state.past : [...state.past, state.project].slice(-MAX_HISTORY),
+    future: [],
+  }
+}
+
+function mutate(state: TimelineProjectState, fn: (draft: TimelineProject) => void, key?: string): Partial<TimelineProjectState> {
   const draft = clone(state.project)
   fn(draft)
   // keep `order` a dense 0..n-1 sequence mirroring array position
   draft.items.forEach((item, i) => (item.order = i))
-  return { project: withDerived(draft), revision: state.revision + 1 }
+  return commit(state, withDerived(draft), key)
 }
 
 export const useTimelineProjectStore = create<TimelineProjectState>((set, get) => ({
   project: defaultProject(),
   revision: 0,
+  past: [],
+  future: [],
+
+  undo: () =>
+    set((state) => {
+      const previous = state.past.at(-1)
+      if (!previous) return state
+      lastStep = { key: "", at: 0 }
+      return {
+        project: previous,
+        revision: state.revision + 1,
+        past: state.past.slice(0, -1),
+        future: [state.project, ...state.future],
+      }
+    }),
+
+  redo: () =>
+    set((state) => {
+      const [next, ...future] = state.future
+      if (!next) return state
+      lastStep = { key: "", at: 0 }
+      return { project: next, revision: state.revision + 1, past: [...state.past, state.project], future }
+    }),
 
   addItem: (partial) => {
     const id = uid("tl-item")
@@ -223,8 +272,11 @@ export const useTimelineProjectStore = create<TimelineProjectState>((set, get) =
     set((state) =>
       mutate(state, (draft) => {
         const item = draft.items.find((i) => i.id === id)
-        if (item) Object.assign(item, clone(patch))
-      }),
+        if (!item) return
+        Object.assign(item, clone(patch))
+        // clone() goes through JSON, which drops the undefined that clears an override
+        if ("ease" in patch && patch.ease === undefined) delete item.ease
+      }, `item:${id}:${Object.keys(patch).sort().join()}`),
     ),
 
   removeItem: (id) =>
@@ -284,7 +336,7 @@ export const useTimelineProjectStore = create<TimelineProjectState>((set, get) =
       mutate(state, (draft) => {
         const label = draft.labels.find((l) => l.id === id)
         if (label) Object.assign(label, patch)
-      }),
+      }, `label:${id}`),
     ),
 
   removeLabel: (id) =>
@@ -298,24 +350,27 @@ export const useTimelineProjectStore = create<TimelineProjectState>((set, get) =
     set((state) =>
       mutate(state, (draft) => {
         Object.assign(draft, patch)
-      }),
+      }, `settings:${Object.keys(patch).sort().join()}`),
     ),
 
   recomputeTotalDuration: () =>
     set((state) => ({ project: withDerived(state.project) })),
 
-  resetProject: () => set({ project: defaultProject(), revision: get().revision + 1 }),
+  resetProject: () => set((state) => commit(state, defaultProject())),
 
-  clearProject: () => set({ project: emptyProject(), revision: get().revision + 1 }),
+  clearProject: () => set((state) => commit(state, emptyProject())),
 
-  loadProject: (project) =>
-    set((state) => {
-      const clean = sanitizeImportedProject(project)
-      return {
-        project: withDerived(clean),
-        revision: state.revision + 1,
-      }
-    }),
+  loadProject: (project) => set((state) => commit(state, withDerived(sanitizeImportedProject(project)))),
+
+  openProject: (project) =>
+    set((state) => ({
+      project: withDerived(sanitizeImportedProject(project)),
+      revision: state.revision + 1,
+      past: [],
+      future: [],
+    })),
+
+  nameProject: (id, name) => set((state) => ({ project: { ...state.project, id, name } })),
 }))
 
 // ── UI store (selection / playback / editor prefs — never persisted) ─────────

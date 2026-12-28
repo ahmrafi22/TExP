@@ -20,7 +20,8 @@
 
 **Key Highlights:**
 - **Real-Time Canvas Preview:** Instant GSAP engine playback with deterministic resets.
-- **27 Built-In Motion Presets:** Curated library covering Bounce, 3D Flips, Waves, Glitches, Elastic Pops, and Typographic reveals.
+- **46 Built-In Motion Presets:** Masked reveals, 3D in real perspective, springs and hand-drawn easing throughout, including a premium set of 19.
+- **22 Title Sequences:** Complete multi-line compositions, from film openings to product reveals.
 - **Fine-Grain Curve Editor:** Visual cubic-bezier and preset easing curve editor with live handle manipulation.
 - **Split-Text Engine:** Split text into chars, words, or lines with stagger, directional flow, and 3D transforms.
 - **Multi-Track Sequencer:** Full timeline mode with layer sequencing, playhead scrubbing, and keyframe inspection.
@@ -34,23 +35,36 @@
 ### Animation Engine
 - **Tween Types:** `to`, `from`, `fromTo` GSAP tweens.
 - **Easing System:** Full GSAP easing suite plus interactive cubic-bezier curve editor.
-- **Transform Controls:** 3D rotations (`rotateX`, `rotateY`, `rotateZ`), scale, skew, x/y offsets, opacity, blur filter.
+- **Transform Controls:** 3D rotations (`rotateX`, `rotateY`, `rotateZ`) with real perspective and a movable pivot, scale, skew, x/y offsets, opacity, blur filter.
 - **Timing Mechanics:** Precise duration, delay, repeat, yoyo, and character stagger controls.
 
 ### Split-Text Engine
 - Split typography by **characters**, **words**, or **lines**.
 - Customizable stagger delays and origin directions (start, center, end, edges, random).
+- Masks per letter, word or line, so text slides out from behind an unseen edge.
+- Spread, which draws wide-set letters together like film credits.
 - Clean DOM generation via non-destructive wrappers.
 
 ### Timeline Mode
 - Multi-track timeline sequencing.
+- Save your own effects and sequences as presets. They are kept in your browser, with no account and no database.
 - Visual track items with draggable timing and offsets.
+- Align tracks to their left edge, centre or right edge, for layouts such as lower thirds.
+- Type scales down with narrow screens, so a sequence holds together on a phone.
 - Real-time playhead scrubber and loop preview.
 
 ### Export Options
 - Generates clean, zero-bloat code directly usable in production apps.
 - Target frameworks: **Vanilla JS**, **React**, **Vue**.
 - Target languages: **TypeScript** and **JavaScript**.
+- Plays on load, on scroll or on hover, and can skip the animation for people who prefer less motion.
+- Saves a **1080p video** (MP4, or WebM with a transparent background) in wide, square or tall, made on your own device.
+
+### Share and keep
+- Work saves itself in your browser, with recent work one search away.
+- **Share links** carry the whole animation, so there is nothing to upload and nothing to expire.
+- A **landing page** at `/` built from live demos of the product. The studio itself is at `/studio`.
+- A public **effects gallery** at `/effects`, with a live demo and code for every preset.
 
 ---
 
@@ -92,15 +106,17 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) in your browser.
 
+When you deploy, set `NEXT_PUBLIC_SITE_URL` to your public address so the sitemap and link previews point to the right place.
+
 ---
 
 ## Usage
 
 1. **Enter Text:** Type any text or headline into the central canvas input.
-2. **Select a Preset:** Browse the 27 motion presets for instant, curated animations.
+2. **Select a Preset:** Hover any of the 46 motion presets to see it move, then click to apply it.
 3. **Fine-Tune Properties:** Adjust duration, cubic-bezier curves, 3D rotations, and split-text stagger in the inspector panel.
-4. **Sequence Tracks:** Switch to *Timeline Animation* mode to arrange multi-line choreographies.
-5. **Export Code:** Click *Get Code* to copy production-ready GSAP code tailored to your preferred framework and language.
+4. **Sequence Tracks:** Switch to *Timeline* mode to arrange multi-line choreographies.
+5. **Export:** Click *Export* to copy production-ready GSAP code for your framework, or to save a video.
 
 ---
 

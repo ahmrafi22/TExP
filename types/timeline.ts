@@ -28,7 +28,10 @@ export interface TimelineItem {
   ease?: string                  // optional per-item ease overriding animation.ease
   order: number                  // stable sort / drag-reorder index
   pos?: TimelinePos              // free-form artboard placement (% offsets from center)
+  align?: TimelineAlign          // which edge of the text sits on pos.xp (default center)
 }
+
+export type TimelineAlign = "left" | "center" | "right"
 
 /** Artboard placement as percent offsets from the artboard center (-50..50). */
 export interface TimelinePos {
@@ -61,6 +64,7 @@ export interface TimelineProject {
  * with partial configs that are merged over the app defaults.
  */
 export type TimelinePresetCategory =
+  | "premium"
   | "title"
   | "editorial"
   | "kinetic"
@@ -79,6 +83,7 @@ export interface TimelinePresetItem {
   position: TimelinePosition
   ease?: string
   pos?: TimelinePos
+  align?: TimelineAlign
 }
 
 export interface TimelinePreset {

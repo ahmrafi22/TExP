@@ -5,7 +5,7 @@
 
 import { gsap } from "gsap"
 import type { CSSProperties } from "react"
-import type { AnimationConfig, SplitTextConfig } from "@/types/animation"
+import type { AnimationConfig, BackgroundConfig, SplitTextConfig } from "@/types/animation"
 import { googleFonts } from "@/lib/fonts"
 import { buildCustomEaseFn } from "@/lib/custom-ease"
 
@@ -68,6 +68,11 @@ export function buildFilterString(filterConfig: { type: string; value: number })
   return `${type}(${value}${unit})`
 }
 
+/** The filter value that changes nothing — the resting state for a from-filter. */
+function neutralFilter(type: string): string {
+  return type === "blur" ? "blur(0px)" : `${type}(100%)`
+}
+
 // ── Custom CSS styles → inline style object ──────────────────────────────────
 
 export function resolveFontFamily(fontFamily: string): string | null {
@@ -128,6 +133,20 @@ export function computeTextStyles(
   return styles
 }
 
+/** The artboard's own background, or null when it simply follows the theme. */
+export function computeBackgroundStyles(config: BackgroundConfig): CSSProperties | null {
+  if (config.type === "gradient") {
+    const { type, direction, colors } = config.gradient
+    return { background: `${type}-gradient(${direction}, ${colors.join(", ")})` }
+  }
+  if (config.type === "image") {
+    return config.image
+      ? { backgroundImage: `url("${config.image}")`, backgroundSize: "cover", backgroundPosition: "center" }
+      : null
+  }
+  return config.color === "auto" ? null : { background: config.color }
+}
+
 // All resettable style keys — used to clear stale inline styles
 export const allStyleKeys = [
   "fontSize", "fontFamily", "fontWeight", "letterSpacing",
@@ -145,8 +164,14 @@ export function clearSplitElements(element: HTMLElement) {
   element.querySelectorAll(":scope > .split-root").forEach((wrapper) => wrapper.remove())
 }
 
-export function splitTextIntoElements(element: HTMLElement, type: string) {
-  const textContent = element.textContent || ""
+/**
+ * Builds the same structure GSAP's SplitText does, so exported code moves and
+ * times exactly like the preview: spaces are plain text, letters stay grouped
+ * by word so a word never breaks in the middle, and a mask is a clipping box
+ * around each piece.
+ */
+export function splitTextIntoElements(element: HTMLElement, type: string, mask = false) {
+  const words = (element.textContent || "").split(/\s+/).filter(Boolean)
   element.innerHTML = ""
 
   // Everything lives inside ONE removable wrapper so callers can tear the
@@ -156,65 +181,57 @@ export function splitTextIntoElements(element: HTMLElement, type: string) {
   // display:contents → layout identical to unwrapped children
   root.style.display = "contents"
   element.appendChild(root)
-  const host: HTMLElement = root
 
-  if (type === "chars") {
+  const piece = (className: string, text: string) => {
+    const span = document.createElement("span")
+    span.className = className
+    span.style.display = "inline-block"
+    span.textContent = text
+    return span
+  }
+  const masked = (el: HTMLElement, display = "inline-block") => {
+    if (!mask) return el
+    const box = document.createElement("span")
+    box.style.display = display
+    box.style.overflow = "clip"
+    el.replaceWith(box)
+    box.appendChild(el)
+    return box
+  }
+
+  const wordSpans = words.map((word, index) => {
+    if (index > 0) root.appendChild(document.createTextNode(" "))
+    if (type !== "chars") {
+      const span = piece("word", word)
+      root.appendChild(type === "words" ? masked(span) : span)
+      return span
+    }
+    const group = piece("", "")
     // Array.from iterates code points, so astral characters (emoji etc.)
     // stay intact instead of being split into lone surrogates.
-    Array.from(textContent).forEach((char) => {
-      const span = document.createElement("span")
-      span.className = "char"
-      span.style.display = "inline-block"
-      span.textContent = char === " " ? "\u00A0" : char
-      host.appendChild(span)
-    })
-  } else if (type === "words" || type === "lines") {
-    const words = textContent.split(/\s+/).filter(Boolean)
-    const wordSpans = words.map((word) => {
-      const span = document.createElement("span")
-      span.className = "word"
-      span.style.display = "inline-block"
-      span.textContent = word
-      return span
-    })
+    for (const char of Array.from(word)) group.appendChild(masked(piece("char", char)))
+    root.appendChild(group)
+    return group
+  })
+  if (type !== "lines") return
 
-    if (type === "words") {
-      wordSpans.forEach((span, index) => {
-        host.appendChild(span)
-        if (index < wordSpans.length - 1) {
-          host.appendChild(document.createTextNode(" "))
-        }
-      })
+  // Group runs of words sharing the same vertical offset into block-level
+  // lines. Must run AFTER final styles are applied so measurements are right.
+  const tops = wordSpans.map((span) => span.offsetTop)
+  root.replaceChildren()
+  wordSpans.forEach((span, index) => {
+    let line = root.lastElementChild as HTMLElement | null
+    if (!line || tops[index] !== tops[index - 1]) {
+      line = document.createElement("div")
+      line.className = "line"
+      line.style.display = "block"
+      root.appendChild(line)
     } else {
-      // Two-pass line detection: lay all words out flat, then group runs of
-      // words sharing the same vertical offset into block-level .line wrappers.
-      // Must run AFTER final styles are applied so measurements are correct.
-      const tops: number[] = []
-      for (const span of wordSpans) {
-        host.appendChild(span)
-        host.appendChild(document.createTextNode(" "))
-        tops.push(span.offsetTop)
-      }
-
-      let currentLine: HTMLDivElement | null = null
-      let currentTop: number | null = null
-      wordSpans.forEach((span, index) => {
-        if (currentTop === null || tops[index] !== currentTop) {
-          currentLine = document.createElement("div")
-          currentLine.className = "line"
-          currentLine.style.display = "block"
-          currentTop = tops[index]
-          host.insertBefore(currentLine, span)
-        }
-        // Move the word (and its trailing space) inside the current line wrapper
-        const next = span.nextSibling
-        currentLine!.appendChild(span)
-        if (next && next.nodeType === Node.TEXT_NODE) {
-          currentLine!.appendChild(next)
-        }
-      })
+      line.appendChild(document.createTextNode(" "))
     }
-  }
+    line.appendChild(span)
+  })
+  root.querySelectorAll<HTMLElement>(":scope > .line").forEach((line) => masked(line, "block"))
 }
 
 export function getSplitSelector(type: string): string {
@@ -234,7 +251,7 @@ export function resetAndPrepareElement(
   element: HTMLElement,
   styles: CSSProperties,
   textValue: string,
-  splitConfig: Pick<SplitTextConfig, "enabled" | "type">,
+  splitConfig: Pick<SplitTextConfig, "enabled" | "type" | "mask">,
 ) {
   gsap.killTweensOf(element)
   gsap.killTweensOf(element.children)
@@ -242,17 +259,17 @@ export function resetAndPrepareElement(
   if (existingSplits.length > 0) gsap.killTweensOf(existingSplits)
 
   gsap.set(element, {
-    clearProps: "transform,opacity,filter,rotationX,rotationY,skewX,skewY",
+    clearProps: "transform,transformOrigin,opacity,filter,rotationX,rotationY,skewX,skewY",
   })
   gsap.set(element, {
-    x: 0, y: 0, scale: 1, rotation: 0, rotationX: 0, rotationY: 0, skewX: 0, skewY: 0, opacity: 1, filter: "none",
+    x: 0, y: 0, scale: 1, rotation: 0, rotationX: 0, rotationY: 0, skewX: 0, skewY: 0, transformPerspective: 0, opacity: 1, filter: "none",
   })
 
   Object.assign(element.style, styles)
 
   if (splitConfig.enabled) {
     element.textContent = textValue
-    splitTextIntoElements(element, splitConfig.type)
+    splitTextIntoElements(element, splitConfig.type, splitConfig.mask)
   } else {
     // Remove leftover split DOM without touching siblings owned by React
     clearSplitElements(element)
@@ -270,6 +287,43 @@ function buildStagger(splitConfig: SplitTextConfig): number | { each: number; fr
 }
 
 /**
+ * Where each piece starts when a line is spread around its own middle. Lines
+ * are told apart by layout position, which transforms already applied to the
+ * neighbours don't disturb.
+ */
+function spreadOffset(spread: number) {
+  const row = (el: HTMLElement) => el.offsetTop + el.parentElement!.getBoundingClientRect().top
+  return (_index: number, el: HTMLElement, all: HTMLElement[]) => {
+    const line = all.filter((other) => row(other) === row(el))
+    return `${(line.indexOf(el) - (line.length - 1) / 2) * spread}em`
+  }
+}
+
+/** The same function as source code, for exports. */
+export function spreadSource(spread: number): string {
+  return [
+    "(_, el, all) => {",
+    "  // Spread every line of text around its own middle",
+    "  const line = all.filter((other) => other.offsetTop + other.parentElement.getBoundingClientRect().top === el.offsetTop + el.parentElement.getBoundingClientRect().top);",
+    `  return \`\${(line.indexOf(el) - (line.length - 1) / 2) * ${spread}}em\`;`,
+    "}",
+  ].join("\n")
+}
+
+export const isSpread = (splitConfig: SplitTextConfig) => splitConfig.enabled && splitConfig.type !== "lines" && !!splitConfig.spread
+
+/**
+ * What has to be in place before the tween starts, or null. A pivot or a
+ * viewing distance inside the tween would be animated too, and bend the text.
+ */
+export function buildSetupVars(config: AnimationConfig): gsap.TweenVars | null {
+  const vars: gsap.TweenVars = {}
+  if (config.transformOrigin && config.transformOrigin !== "50% 50%") vars.transformOrigin = config.transformOrigin
+  if (config.perspective > 0) vars.transformPerspective = config.perspective
+  return Object.keys(vars).length > 0 ? vars : null
+}
+
+/**
  * Builds the GSAP tween vars ("to" side) from a full AnimationConfig +
  * SplitTextConfig. Values at their defaults are intentionally omitted —
  * identical semantics to the original inline implementation.
@@ -283,7 +337,7 @@ export function buildTweenVars(
   const vars: Record<string, unknown> = {
     duration: config.duration,
     delay: config.delay,
-    ease: config.ease === "custom" ? buildCustomEaseFn(config.customEase) : config.ease,
+    ease: config.ease === "custom" ? buildCustomEaseFn(config.customEase, config.duration) : config.ease,
     repeat: config.repeat,
     yoyo: config.yoyo,
   }
@@ -291,7 +345,8 @@ export function buildTweenVars(
   const stagger = buildStagger(splitConfig)
   if (stagger !== undefined) vars.stagger = stagger
 
-  if (config.x !== 0) vars.x = config.x
+  if (isSpread(splitConfig) && config.tweenType !== "fromTo") vars.x = spreadOffset(splitConfig.spread)
+  else if (config.x !== 0) vars.x = config.x
   if (config.y !== 0) vars.y = config.y
   if (config.scale !== 1) vars.scale = config.scale
   if (config.rotation !== 0) vars.rotation = config.rotation
@@ -313,18 +368,28 @@ export function buildTweenVars(
   const filterStr = buildFilterString(config.filter)
   if (filterStr) vars.filter = filterStr
 
+  // fromTo only animates properties listed on the "to" side. A from-value whose
+  // target was left at its default would stick, e.g. opacity 0 → 1 never fades in.
+  if (config.tweenType === "fromTo") {
+    for (const key of Object.keys(buildFromVars(config, splitConfig))) {
+      if (key in vars) continue
+      vars[key] = key === "filter" ? neutralFilter(fv!.filter!.type) : key === "scale" || key === "opacity" ? 1 : 0
+    }
+  }
+
   return vars as gsap.TweenVars
 }
 
 /**
  * Builds the "from" side vars for fromTo tweens (defaults omitted).
  */
-export function buildFromVars(config: AnimationConfig): gsap.TweenVars {
+export function buildFromVars(config: AnimationConfig, splitConfig: SplitTextConfig): gsap.TweenVars {
   const fromProps: Record<string, unknown> = {}
   const fv = config.fromValues
   if (!fv) return fromProps as gsap.TweenVars
 
-  if (fv.x !== undefined && fv.x !== 0) fromProps.x = fv.x
+  if (isSpread(splitConfig)) fromProps.x = spreadOffset(splitConfig.spread)
+  else if (fv.x !== undefined && fv.x !== 0) fromProps.x = fv.x
   if (fv.y !== undefined && fv.y !== 0) fromProps.y = fv.y
   if (fv.scale !== undefined && fv.scale !== 1) fromProps.scale = fv.scale
   if (fv.rotation !== undefined && fv.rotation !== 0) fromProps.rotation = fv.rotation
@@ -365,11 +430,13 @@ export function runTextTween(
   splitConfig: SplitTextConfig,
   onComplete?: () => void,
 ): gsap.core.Tween {
+  const setup = buildSetupVars(config)
+  if (setup) gsap.set(targets, setup)
   const vars = buildTweenVars(config, splitConfig)
   if (onComplete) vars.onComplete = onComplete
 
   if (config.tweenType === "fromTo" && config.fromValues) {
-    return gsap.fromTo(targets, buildFromVars(config), vars)
+    return gsap.fromTo(targets, buildFromVars(config, splitConfig), vars)
   }
   if (config.tweenType === "from") {
     return gsap.from(targets, vars)

@@ -114,10 +114,24 @@ export function buildCustomEaseFn(spec?: CustomEaseSpec, duration?: number): (pr
   }
   const ph = springPhysics(spec, duration)
   const T = springSettleTime(ph)
-  return (p: number) => springValueAt(ph, p * T)
+  // The spring is cut off while still settling — land exactly on the target.
+  return (p: number) => (p >= 1 ? 1 : springValueAt(ph, p * T))
 }
 
 const r4 = (n: number) => Math.round(n * 1e4) / 1e4
+
+/** Drops samples a straight line already covers, so exported springs stay short. */
+function simplify(points: [number, number][], tolerance: number): [number, number][] {
+  const [first, last] = [points[0], points[points.length - 1]]
+  let worst = 0
+  let index = 0
+  points.forEach(([x, y], i) => {
+    const onLine = first[1] + ((last[1] - first[1]) * (x - first[0])) / (last[0] - first[0] || 1)
+    if (Math.abs(y - onLine) > worst) [worst, index] = [Math.abs(y - onLine), i]
+  })
+  if (worst <= tolerance) return [first, last]
+  return [...simplify(points.slice(0, index + 1), tolerance).slice(0, -1), ...simplify(points.slice(index), tolerance)]
+}
 
 /** SVG path for GSAP CustomEase — exact cubic for béziers, sampled polyline for springs. */
 export function customEasePath(spec?: CustomEaseSpec, duration?: number): string {
@@ -128,12 +142,12 @@ export function customEasePath(spec?: CustomEaseSpec, duration?: number): string
   const ph = springPhysics(spec, duration)
   const T = springSettleTime(ph)
   const N = 96
-  const pts: string[] = []
+  const pts: [number, number][] = [[0, 0]]
   for (let i = 1; i <= N; i++) {
     const p = i / N
-    pts.push(`${r4(p)},${r4(springValueAt(ph, p * T))}`)
+    pts.push([p, i === N ? 1 : springValueAt(ph, p * T)])
   }
-  return `M0,0 L${pts.join(" L")}`
+  return `M0,0 L${simplify(pts, 0.0015).slice(1).map(([x, y]) => `${r4(x)},${r4(y)}`).join(" L")}`
 }
 
 /** Runnable GSAP expression for generated code. */

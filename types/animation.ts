@@ -12,6 +12,10 @@ export interface AnimationConfig {
   skewX: number
   skewY: number
   opacity: number
+  /** Viewing distance for 3D rotation in px. Smaller is more dramatic, 0 is flat. */
+  perspective: number
+  /** The point each piece turns, scales and skews around, as a CSS transform-origin. */
+  transformOrigin: string
   duration: number
   delay: number
   ease: string
@@ -72,6 +76,10 @@ export interface SplitTextConfig {
   type: "chars" | "words" | "lines"
   stagger: number
   staggerFrom: "start" | "center" | "end" | "random" | "edges"
+  /** Hides each piece behind its own edge, so it slides out from nowhere. */
+  mask: boolean
+  /** How far apart neighbouring pieces start, in em. Negative piles them on the centre. */
+  spread: number
 }
 
 export type StaggerFrom = SplitTextConfig["staggerFrom"]
@@ -80,7 +88,7 @@ export interface Preset {
   id: string
   name: string
   description: string
-  category: "entrance" | "emphasis" | "3d" | "text" | "creative"
+  category: "premium" | "entrance" | "emphasis" | "3d" | "text" | "creative"
   animationConfig: Omit<Partial<AnimationConfig>, 'customStyles'> & {
     customStyles?: Partial<AnimationConfig['customStyles']>
   }
@@ -94,12 +102,27 @@ export interface CodeGenerationParams {
   splitTextConfig: SplitTextConfig
   framework: "vanilla" | "react" | "vue"
   language: "js" | "ts"
+  playback?: PlaybackOptions
+}
+
+/** How exported code behaves on a real page. The canvas always just plays. */
+export interface PlaybackOptions {
+  trigger: "load" | "scroll" | "hover"
+  /** Skip the animation for visitors whose system asks for less motion. */
+  reducedMotion: boolean
 }
 
 export interface HistoryEntry {
   id: string
   timestamp: number
+  /** What changed, e.g. "Duration" or "Elastic Pop". */
   label: string
+  /** The value move, e.g. "1s → 2.4s". Empty for checkpoints. */
+  detail?: string
+  /** Fields touched by this step. Matching drags rewrite the step instead of stacking. */
+  coalesceKey?: string
+  /** Preset highlighted at this step, so undo and redo keep the list in sync. */
+  presetId?: string | null
   state: {
     text: string
     animationConfig: AnimationConfig

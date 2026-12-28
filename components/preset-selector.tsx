@@ -1,132 +1,95 @@
 "use client"
 
-import { useState, type RefObject } from "react"
+import { useState, type ReactNode, type RefObject } from "react"
 import { ANIMATION_PRESETS, PRESET_CATEGORIES } from "@/lib/presets"
 import { cn } from "@/lib/utils"
+import { useChromeStore } from "@/store/use-chrome-store"
+import { useLibraryStore } from "@/store/use-library-store"
 import { usePlaygroundStore } from "@/store/use-playground-store"
-import { useShallow } from "zustand/react/shallow"
 import type { PreviewCanvasRef } from "@/components/preview-canvas"
-import { Play } from "lucide-react"
-import { motion } from "motion/react"
+import { MyPresetMenu, NoPresetsYet } from "@/components/my-presets"
+import MotionButton from "@/components/motion-preview"
+import Segmented from "@/components/segmented"
+import type { Preset } from "@/types/animation"
+import type { MyEffect } from "@/types/library"
 
-interface PresetSelectorProps {
-  canvasRef: RefObject<PreviewCanvasRef | null>
-}
+const CATEGORIES = [{ value: "all", label: "All" }, { value: "mine", label: "Mine" }, ...PRESET_CATEGORIES.map((c) => ({ value: c.id as string, label: c.label as string }))]
 
+export default function PresetSelector({ canvasRef }: { canvasRef: RefObject<PreviewCanvasRef | null> }) {
+  const category = useChromeStore((s) => s.presetCategory.effects)
+  const setCategory = useChromeStore((s) => s.setPresetCategory)
+  const effects = useLibraryStore((s) => s.effects)
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const activePresetId = usePlaygroundStore((s) => s.activePresetId)
+  const applyPreset = usePlaygroundStore((s) => s.applyPreset)
 
-const categoryLabel = (category: string) =>
-  PRESET_CATEGORIES.find((item) => item.id === category)?.label ?? category
+  const mine = category === "all" || category === "mine" ? effects : []
+  const builtIn = category === "all" ? ANIMATION_PRESETS : ANIMATION_PRESETS.filter((p) => p.category === category)
 
-export default function PresetSelector({ canvasRef }: PresetSelectorProps) {
-  const [activeCategory, setActiveCategory] = useState<string>("all")
+  const describedId = hoveredId ?? activePresetId
+  const own = effects.find((e) => e.id === describedId)
+  const description = own
+    ? `Saved ${new Date(own.savedAt).toLocaleDateString([], { month: "short", day: "numeric" })}. ${own.animationConfig.customStyles ? "Motion and type style." : "Motion only."}`
+    : ANIMATION_PRESETS.find((p) => p.id === describedId)?.description
 
-  const { activePresetId, applyPreset } = usePlaygroundStore(
-    useShallow((s) => ({
-      activePresetId: s.activePresetId,
-      applyPreset: s.applyPreset,
-    })),
-  )
-
-  const handleSelectPreset = (presetId: string) => {
-    applyPreset(presetId)
-    setTimeout(() => {
-      if (canvasRef.current) {
-        canvasRef.current.resetAnimation()
-        setTimeout(() => {
-          canvasRef.current?.playAnimation()
-        }, 50)
-      }
-    }, 50)
+  const tile = (preset: Preset | MyEffect, className?: string, textClassName?: string) => {
+    const active = activePresetId === preset.id
+    return (
+      <MotionButton
+        key={preset.id}
+        text={preset.name}
+        config={preset.animationConfig}
+        split={preset.splitTextConfig}
+        aria-pressed={active}
+        aria-describedby="preset-description"
+        onClick={() => {
+          applyPreset(preset.id)
+          canvasRef.current?.replay()
+        }}
+        onPointerEnter={() => setHoveredId(preset.id)}
+        onPointerLeave={() => setHoveredId(null)}
+        onFocus={() => setHoveredId(preset.id)}
+        onBlur={() => setHoveredId(null)}
+        className={cn("key relative flex h-16 items-center justify-center rounded-lg px-2", active && "outline-2 -outline-offset-2 outline-ring", className)}
+        textClassName={cn("text-[13px] font-semibold text-foreground", textClassName)}
+      />
+    )
   }
 
-  const filtered = activeCategory === "all"
-    ? ANIMATION_PRESETS
-    : ANIMATION_PRESETS.filter((p) => p.category === activeCategory)
-
   return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-3 gap-1 rounded-md border border-border p-1 wash-5" role="group" aria-label="Preset category filter">
-          <button
-            onClick={() => setActiveCategory("all")}
-            aria-pressed={activeCategory === "all"}
-            className={cn(
-              "relative isolate h-7 px-2 rounded-sm border border-transparent text-[10px] font-mono font-semibold uppercase tracking-[0.06em] transition-colors",
-              activeCategory === "all"
-                ? "text-foreground"
-                : "text-muted-foreground hover:wash-9 hover:text-foreground",
-            )}
-          >
-            {activeCategory === "all" && (
-              <motion.span
-                layoutId="text-preset-category"
-                className="absolute inset-0 z-0 rounded-sm border border-muted-foreground/35 wash-12"
-                transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-              />
-            )}
-            <span className="relative z-10">All {ANIMATION_PRESETS.length}</span>
-          </button>
-          {PRESET_CATEGORIES.map((cat) => (
-            <button
-              key={cat.id}
-              onClick={() => setActiveCategory(cat.id)}
-              aria-pressed={activeCategory === cat.id}
-              className={cn(
-                "relative isolate h-7 px-2 rounded-sm border border-transparent text-[10px] font-medium transition-colors",
-                activeCategory === cat.id
-                  ? "text-foreground"
-                  : "text-muted-foreground hover:wash-9 hover:text-foreground",
-              )}
-            >
-              {activeCategory === cat.id && (
-                <motion.span
-                  layoutId="text-preset-category"
-                  className="absolute inset-0 z-0 rounded-sm border border-muted-foreground/35 wash-12"
-                  transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-                />
-              )}
-              <span className="relative z-10">{cat.label}</span>
-            </button>
-          ))}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="shrink-0 px-3 pt-3">
+        <Segmented label="Preset category" size="sm" value={category} options={CATEGORIES} onChange={(c) => setCategory("effects", c)} className="grid-flow-row grid-cols-4" />
       </div>
 
-      <div className="flex items-center justify-between px-0.5">
-        <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
-          {activeCategory === "all" ? "All recipes" : categoryLabel(activeCategory)}
-        </span>
-        <span className="text-[10px] font-mono text-muted-foreground tnum">{filtered.length} shown</span>
+      <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-3">
+        {category === "mine" && mine.length === 0 && <NoPresetsYet kind="effects" />}
+        {mine.length > 0 && (
+          <PresetGroup title={category === "all" ? "Mine" : undefined}>
+            {mine.map((effect) => (
+              <div key={effect.id} className="group relative">
+                {/* Names people type can be long, so they wrap instead of being cut off */}
+                {tile(effect, "w-full px-3", "max-w-full whitespace-normal text-center leading-tight [overflow-wrap:anywhere]")}
+                <MyPresetMenu kind="effects" id={effect.id} name={effect.name} />
+              </div>
+            ))}
+          </PresetGroup>
+        )}
+        {builtIn.length > 0 && <PresetGroup title={mine.length > 0 ? "Built in" : undefined}>{builtIn.map((preset) => tile(preset))}</PresetGroup>}
       </div>
 
-      <div className="grid grid-cols-1 gap-1.5">
-        {filtered.map((preset) => {
-          const isActive = activePresetId === preset.id
-          return (
-            <button
-              key={preset.id}
-              onClick={() => handleSelectPreset(preset.id)}
-              aria-pressed={isActive}
-              className={cn(
-                "group relative flex h-10 items-center overflow-hidden rounded-md border px-2.5 pr-10 text-left transition-colors duration-150",
-                isActive
-                  ? "border-muted-foreground/55 wash-12 ring-1 ring-inset ring-border"
-                  : "border-border wash-5 hover:wash-9 hover:border-muted-foreground/50",
-              )}
-            >
-
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-semibold leading-tight text-foreground">{preset.name}</span>
-                <span className="mt-0.5 block truncate text-[10px] leading-tight text-muted-foreground">
-                  {preset.description}
-                </span>
-              </span>
-              {isActive && (
-                <span className="absolute right-2 flex h-6 w-6 items-center justify-center rounded-full border border-muted-foreground/40 text-foreground">
-                  <Play className="h-2.5 w-2.5 fill-current" />
-                </span>
-              )}
-            </button>
-          )
-        })}
-      </div>
+      <p id="preset-description" aria-live="off" className="flex h-10 shrink-0 items-center border-t border-border px-4 text-xs text-muted-foreground">
+        <span className="truncate">{description ?? "Hover to preview, click to apply"}</span>
+      </p>
     </div>
+  )
+}
+
+function PresetGroup({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <section className="mb-4 last:mb-0">
+      {title && <h3 className="mb-2 px-1 text-xs font-semibold text-foreground">{title}</h3>}
+      <div className="grid grid-cols-2 gap-2">{children}</div>
+    </section>
   )
 }

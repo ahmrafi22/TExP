@@ -8,25 +8,24 @@ export default function TextInput() {
   const setText = usePlaygroundStore((s) => s.setText)
 
   return (
-    <div className="group flex h-10 items-center gap-2.5 rounded-lg border border-border bg-card/95 px-3 shadow-float backdrop-blur-md transition-colors hover:border-muted-foreground/50 focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/20 focus-within:bg-background">
+    <div className="float-plane flex h-11 items-center gap-2.5 rounded-lg pl-3.5 pr-1.5 outline-2 outline-transparent transition-[outline-color] duration-150 focus-within:outline-ring">
       <Type className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
       <input
+        id="canvas-text"
         value={text}
         onChange={(e) => setText(e.target.value)}
         aria-label="Animation text"
-        placeholder="Enter animation text..."
-        className="flex-1 min-w-0 bg-transparent text-sm text-left focus:outline-none placeholder:text-muted-foreground/50"
+        placeholder="Type something"
+        className="flex-1 min-w-0 bg-transparent text-left text-sm outline-none! placeholder:text-muted-foreground/70"
       />
-      {text ? (
+      {text && (
         <button
           onClick={() => setText("")}
           aria-label="Clear text"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground"
         >
-          <X className="h-3 w-3" />
+          <X className="h-3.5 w-3.5" />
         </button>
-      ) : (
-        <div className="h-8 w-8 shrink-0" />
       )}
     </div>
   )

@@ -17,9 +17,7 @@ function buildSteps(): DriveStep[] {
     {
       element: "#tour-header",
       popover: {
-        title: "Welcome to TExP",
-        description:
-          "A visual instrument for designing GSAP text animations. Type, tweak, play — then export production-ready code.",
+        title: "TExP",
         side: "bottom",
         align: "start",
       },
@@ -27,44 +25,35 @@ function buildSteps(): DriveStep[] {
     {
       element: "#tour-text-input",
       popover: {
-        title: "Text input",
-        description: "Type the text you want to animate. The canvas updates immediately.",
+        title: "Text",
         side: "bottom",
       },
     },
     {
       element: "#tour-left-tabs",
       popover: {
-        title: "Layers, Presets & History",
-        description:
-          "Layers shows the current DOM structure. Presets are one-click animation recipes. History tracks every change you make.",
+        title: "Layers, presets, history",
         side: "right",
       },
     },
     {
       element: "#tour-canvas",
       popover: {
-        title: "The artboard",
-        description:
-          "This is the preview. Hit Play to see your animation, or drag the slider in the transport bar below to scrub through it.",
+        title: "Artboard",
         side: "bottom",
       },
     },
     {
       element: "#tour-transport",
       popover: {
-        title: "Playback controls",
-        description:
-          "Play / Reset / Clear. You can also press Space to play while the canvas is in focus.",
+        title: "Playback",
         side: "top",
       },
     },
     {
       element: "#tour-header-actions",
       popover: {
-        title: "Export & theme",
-        description:
-          "Get Code exports your animation as a runnable React / Vue / vanilla JS snippet. The moon/sun icon toggles dark mode.",
+        title: "Export",
         side: "bottom",
         align: "end",
       },
@@ -72,9 +61,7 @@ function buildSteps(): DriveStep[] {
     {
       element: "#tour-mode",
       popover: {
-        title: "Dual workspace",
-        description:
-          "Switch between the single-text editor and the Timeline Creator, where you can sequence multiple items with precise timing.",
+        title: "Text or timeline",
         side: "bottom",
       },
     },

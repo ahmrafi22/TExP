@@ -2,262 +2,208 @@
 
 import { Slider } from "dialkit"
 import type { AnimationConfig } from "@/types/animation"
-import { useCallback, useState } from "react"
-import { usePlaygroundStore } from "@/store/use-playground-store"
-import { DialScope, SliderField, SelectField, ToggleField, TransitionField, type SliderFieldProps } from "@/components/dial-controls"
+import { defaultAnimationConfig, usePlaygroundStore } from "@/store/use-playground-store"
+import { DialScope, SliderField, SelectField, ToggleField, TransitionField } from "@/components/dial-controls"
+import { Section } from "@/components/panel"
+import Segmented from "@/components/segmented"
 import { easeToCurve } from "@/lib/ease-presets"
 
-// The Figma-style slider is now a DialKit control; re-exported here so the
-// existing SliderField imports across the app keep resolving.
-export { SliderField }
-export type { SliderFieldProps }
+const EASES = [
+  "none",
+  ...["power1", "power2", "power3", "power4", "back", "elastic", "bounce", "circ", "expo", "sine"].flatMap((family) =>
+    ["out", "in", "inOut"].map((direction) => `${family}.${direction}`),
+  ),
+]
+const EASE_OPTIONS = [...EASES.map((e) => ({ value: e, label: e })), { value: "custom", label: "Custom curve" }]
 
-const easingOptions = [
-  "none", "power1.out", "power1.in", "power1.inOut",
-  "power2.out", "power2.in", "power2.inOut",
-  "power3.out", "power3.in", "power3.inOut",
-  "power4.out", "power4.in", "power4.inOut",
-  "back.out", "back.in", "back.inOut",
-  "elastic.out", "elastic.in", "elastic.inOut",
-  "bounce.out", "bounce.in", "bounce.inOut",
-  "circ.out", "circ.in", "circ.inOut",
-  "expo.out", "expo.in", "expo.inOut",
-  "sine.out", "sine.in", "sine.inOut",
+const TWEENS = [
+  { value: "from", label: "From" },
+  { value: "to", label: "To" },
+  { value: "fromTo", label: "From → To" },
+] as const
+
+const FILTERS = [
+  { value: "blur", label: "Blur", unit: "px", max: 50, step: 0.5 },
+  { value: "brightness", label: "Brightness", unit: "%", max: 300, step: 1 },
+  { value: "contrast", label: "Contrast", unit: "%", max: 300, step: 1 },
+  { value: "saturate", label: "Saturate", unit: "%", max: 300, step: 1 },
 ]
 
-// Appended to the SelectField options — the named GSAP eases above stay first.
-const easeSelectOptions = [
-  ...easingOptions.map((e) => ({ value: e, label: e })),
-  { value: "custom", label: "Custom (Bézier)…" },
+const PIVOTS = [
+  { value: "50% 50%", label: "Centre" },
+  { value: "50% 0%", label: "Top" },
+  { value: "50% 100%", label: "Bottom" },
+  { value: "0% 50%", label: "Left" },
+  { value: "100% 50%", label: "Right" },
+  { value: "0% 0%", label: "Top left" },
+  { value: "100% 0%", label: "Top right" },
+  { value: "0% 100%", label: "Bottom left" },
+  { value: "100% 100%", label: "Bottom right" },
 ]
 
-const filterOptions = [
-  { value: "blur", label: "Blur", unit: "px", min: 0, max: 50, step: 0.5 },
-  { value: "brightness", label: "Brightness", unit: "%", min: 0, max: 300, step: 1 },
-  { value: "contrast", label: "Contrast", unit: "%", min: 0, max: 300, step: 1 },
-  { value: "saturate", label: "Saturate", unit: "%", min: 0, max: 300, step: 1 },
-]
+const UNITS = [
+  { value: "px", label: "px" },
+  { value: "%", label: "%" },
+] as const
 
-// ── Position field: DialKit slider + px/% unit toggle ─────────────────────────
-interface PosSliderFieldProps {
-  label: string
-  value: number | string
-  unit: "px" | "%"
-  onUnitChange: (u: "px" | "%") => void
-  onChange: (v: number | string) => void
-}
+/** The animatable values, shared by the config itself and its fromValues. */
+type Pose = Partial<Pick<AnimationConfig, "x" | "y" | "scale" | "rotation" | "rotationX" | "rotationY" | "skewX" | "skewY" | "opacity" | "filter">>
+type PoseKey = keyof Pose
 
-function PosSliderField({ label, value, unit, onUnitChange, onChange }: PosSliderFieldProps) {
-  const numVal = typeof value === "string"
-    ? (parseFloat(value.replace(/[^\d.-]/g, "")) || 0)
-    : (value ?? 0)
-  const min = unit === "%" ? -200 : -500
-  const max = unit === "%" ? 200 : 500
-  const step = unit === "%" ? 0.5 : 1
+const MOVE_KEYS: PoseKey[] = ["x", "y", "scale", "rotation"]
+const TILT_KEYS: PoseKey[] = ["rotationX", "rotationY", "skewX", "skewY"]
+const LOOK_KEYS: PoseKey[] = ["opacity", "filter"]
 
-  const safe = Number.isFinite(numVal) ? Math.min(max, Math.max(min, numVal)) : 0
-  const commit = (n: number) => onChange(unit === "%" ? `${n}%` : n)
+const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
+const pick = <T extends object>(source: T, keys: (keyof T)[]) => Object.fromEntries(keys.map((k) => [k, source[k]])) as Partial<T>
+const isPercent = (v: number | string | undefined) => typeof v === "string" && v.includes("%")
+const poseValue = (pose: Pose, key: PoseKey) => pose[key] ?? defaultAnimationConfig[key]
+const changedIn = (pose: Pose, keys: PoseKey[]) => keys.filter((k) => differs(poseValue(pose, k), defaultAnimationConfig[k])).length
 
+function OffsetField({ label, value, onChange }: { label: string; value: number | string; onChange: (v: number | string) => void }) {
+  const percent = isPercent(value)
+  const limit = percent ? 200 : 500
+  const n = typeof value === "string" ? parseFloat(value) || 0 : value
+  const safe = Math.min(limit, Math.max(-limit, n))
   return (
-    <DialScope className="flex items-center gap-2">
-      <div className="flex-1 min-w-0">
-        <Slider label={label} value={safe} min={min} max={max} step={step} onChange={commit} unit={unit} />
+    <DialScope className="flex items-center gap-1.5">
+      <div className="min-w-0 flex-1">
+        <Slider label={label} value={safe} min={-limit} max={limit} step={percent ? 0.5 : 1} onChange={(v) => onChange(percent ? `${v}%` : v)} unit={percent ? "%" : "px"} />
       </div>
-      <div className="flex shrink-0 bg-muted/60 p-0.5 rounded-md border border-border leading-none">
-        <button
-          type="button"
-          onClick={() => { onUnitChange("px"); onChange(numVal) }}
-          className={`px-1.5 py-0.5 text-[9px] font-medium rounded transition-all ${unit === "px" ? "bg-background text-foreground " : "text-muted-foreground/60 hover:text-foreground"}`}
-        >px</button>
-        <button
-          type="button"
-          onClick={() => { onUnitChange("%"); onChange(`${numVal}%`) }}
-          className={`px-1.5 py-0.5 text-[9px] font-medium rounded transition-all ${unit === "%" ? "bg-background text-foreground " : "text-muted-foreground/60 hover:text-foreground"}`}
-        >%</button>
-      </div>
+      <Segmented
+        label={`${label} unit`}
+        size="sm"
+        value={percent ? "%" : "px"}
+        options={UNITS}
+        onChange={(unit) => onChange(unit === "%" ? `${Math.max(-200, Math.min(200, n))}%` : n)}
+        className="w-[72px] shrink-0"
+      />
     </DialScope>
   )
 }
 
-// ── Full property grid (X, Y, Scale, Rotation, Opacity, Filter) ──────────────
-interface PropGridProps {
-  xVal: number | string; xUnit: "px" | "%"; onXUnit: (u: "px" | "%") => void; onX: (v: number | string) => void
-  yVal: number | string; yUnit: "px" | "%"; onYUnit: (u: "px" | "%") => void; onY: (v: number | string) => void
-  scale: number; onScale: (n: number) => void
-  rotation: number; onRot: (n: number) => void
-  rotationX: number; onRotX: (n: number) => void
-  rotationY: number; onRotY: (n: number) => void
-  skewX: number; onSkewX: (n: number) => void
-  skewY: number; onSkewY: (n: number) => void
-  opacity: number; onOp: (n: number) => void
-  filterType: string; onFilterType: (t: string) => void
-  filterVal: number; onFilterVal: (n: number) => void
-}
-
-function PropGrid({ xVal, xUnit, onXUnit, onX, yVal, yUnit, onYUnit, onY, scale, onScale, rotation, onRot, rotationX, onRotX, rotationY, onRotY, skewX, onSkewX, skewY, onSkewY, opacity, onOp, filterType, onFilterType, filterVal, onFilterVal }: PropGridProps) {
-  const filterOpt = filterOptions.find(f => f.value === filterType) || filterOptions[0]
-  return (
-    <div className="flex flex-col gap-1.5">
-      <PosSliderField label="Offset X" value={xVal} unit={xUnit} onUnitChange={onXUnit} onChange={onX} />
-      <PosSliderField label="Offset Y" value={yVal} unit={yUnit} onUnitChange={onYUnit} onChange={onY} />
-      <SliderField label="Scale" value={scale} min={0} max={5} step={0.05} onChange={onScale} />
-      <SliderField label="Rotate" value={rotation} min={-360} max={360} step={1} onChange={onRot} suffix="°" />
-      <SliderField label="Rotate X" value={rotationX} min={-360} max={360} step={1} onChange={onRotX} suffix="°" />
-      <SliderField label="Rotate Y" value={rotationY} min={-360} max={360} step={1} onChange={onRotY} suffix="°" />
-      <SliderField label="Skew X" value={skewX} min={-90} max={90} step={1} onChange={onSkewX} suffix="°" />
-      <SliderField label="Skew Y" value={skewY} min={-90} max={90} step={1} onChange={onSkewY} suffix="°" />
-      <SliderField label="Opacity" value={opacity} min={0} max={1} step={0.01} onChange={onOp} />
-      <SelectField
-        label="Filter Type"
-        value={filterType}
-        options={filterOptions.map(f => ({ value: f.value, label: f.label }))}
-        onChange={onFilterType}
-      />
-      <SliderField
-        label="Filter Int."
-        value={filterVal}
-        min={filterOpt.min}
-        max={filterOpt.max}
-        step={filterOpt.step}
-        onChange={onFilterVal}
-        suffix={filterOpt.unit}
-      />
-    </div>
-  )
+function PoseFields({ pose, keys, onChange }: { pose: Pose; keys: PoseKey[]; onChange: (patch: Pose) => void }) {
+  const number = (key: PoseKey) => poseValue(pose, key) as number
+  const filter = pose.filter ?? defaultAnimationConfig.filter
+  const filterSpec = FILTERS.find((f) => f.value === filter.type) ?? FILTERS[0]
+  const field = (key: PoseKey) => {
+    switch (key) {
+      case "x":
+      case "y":
+        return <OffsetField key={key} label={key.toUpperCase()} value={poseValue(pose, key) as number | string} onChange={(v) => onChange({ [key]: v })} />
+      case "scale":
+        return <SliderField key={key} label="Scale" value={number(key)} min={0} max={5} step={0.05} onChange={(v) => onChange({ scale: v })} suffix="×" />
+      case "opacity":
+        return <SliderField key={key} label="Opacity" value={number(key)} min={0} max={1} step={0.01} onChange={(v) => onChange({ opacity: v })} />
+      case "filter":
+        return (
+          <div key={key} className="flex flex-col gap-1.5">
+            <SelectField label="Filter" value={filter.type} options={FILTERS} onChange={(type) => onChange({ filter: { type: type as AnimationConfig["filter"]["type"], value: filter.value } })} />
+            <SliderField label="Amount" value={filter.value} min={0} max={filterSpec.max} step={filterSpec.step} onChange={(value) => onChange({ filter: { type: filter.type, value } })} suffix={filterSpec.unit} />
+          </div>
+        )
+      default: {
+        const skew = key === "skewX" || key === "skewY"
+        const label = { rotation: "Rotate", rotationX: "Rotate X", rotationY: "Rotate Y", skewX: "Skew X", skewY: "Skew Y" }[key]
+        return <SliderField key={key} label={label} value={number(key)} min={skew ? -90 : -360} max={skew ? 90 : 360} step={1} onChange={(v) => onChange({ [key]: v })} suffix="°" />
+      }
+    }
+  }
+  return <>{keys.map(field)}</>
 }
 
 interface AnimationControlsProps {
   /** Optional external binding — when omitted, reads/writes the playground store. */
   config?: AnimationConfig
   onChange?: (config: AnimationConfig) => void
+  /** Hides Delay, for the sequencer: there, a track's start decides when it plays. */
+  hideDelay?: boolean
 }
 
-export default function AnimationControls({ config: propConfig, onChange: propOnChange }: AnimationControlsProps = {}) {
-  // Always subscribe — falls back to store binding when no props are supplied,
-  // so the Text Animation Creator path keeps working unchanged.
+export default function AnimationControls({ config: propConfig, onChange: propOnChange, hideDelay }: AnimationControlsProps = {}) {
   const storeConfig = usePlaygroundStore((s) => s.animationConfig)
   const storeOnChange = usePlaygroundStore((s) => s.setAnimationConfig)
   const config = propConfig ?? storeConfig
   const onChange = propOnChange ?? storeOnChange
 
-  const [xUnit, setXUnit] = useState<"px" | "%">("px")
-  const [yUnit, setYUnit] = useState<"px" | "%">("px")
-  const [fromXUnit, setFromXUnit] = useState<"px" | "%">("px")
-  const [fromYUnit, setFromYUnit] = useState<"px" | "%">("px")
-
-  const set = useCallback((key: keyof AnimationConfig, value: unknown) => {
-    onChange({ ...config, [key]: value })
-  }, [config, onChange])
-
-  const setFrom = useCallback((key: string, value: unknown) => {
-    onChange({ ...config, fromValues: { ...config.fromValues, [key]: value } })
-  }, [config, onChange])
+  const patch = (next: Partial<AnimationConfig>) => onChange({ ...config, ...next })
+  const patchFrom = (next: Pose) => patch({ fromValues: { ...config.fromValues, ...next } })
+  const reset = (keys: (keyof AnimationConfig)[]) => () => patch(pick(defaultAnimationConfig, keys))
+  const count = (keys: (keyof AnimationConfig)[]) => keys.filter((k) => differs(config[k], defaultAnimationConfig[k])).length
+  const allPose = [...MOVE_KEYS, ...TILT_KEYS, ...LOOK_KEYS]
+  const timing: (keyof AnimationConfig)[] = hideDelay ? ["duration"] : ["duration", "delay"]
 
   return (
-    <div className="flex flex-col gap-1.5">
-      {/* Tween type + easing */}
-      <SelectField
-        label="Tween Type"
-        value={config.tweenType}
-        options={[
-          { value: "to", label: "To (End State)" },
-          { value: "from", label: "From (Start State)" },
-          { value: "fromTo", label: "From-To" },
-        ]}
-        onChange={(v) => set("tweenType", v)}
-      />
-      {/* The curve editor is always visible: it mirrors the selected ease
-          (bezier handles / spring mode) and dragging it converts to custom. */}
-      <TransitionField
-        label="Curve Editor"
-        spec={easeToCurve(config.ease, config.customEase, config.duration).spec}
-        duration={config.duration}
-        onSpecChange={(s) => onChange({ ...config, ease: "custom", customEase: s })}
-        panelId="texp-animation"
-        path="customEase"
-      />
-      {/* Presets as a dropdown under the graph — picking one moves the graph
-          handles to that ease's exact curve (spring mode for elastic/bounce). */}
-      <SelectField
-        label="Ease Presets"
-        value={config.ease}
-        options={easeSelectOptions}
-        onChange={(v) => set("ease", v)}
-      />
+    <>
+      <Section title="Timing" changed={count(timing)} onReset={reset(timing)}>
+        <Segmented label="Tween direction" size="sm" value={config.tweenType} options={TWEENS} onChange={(tweenType) => patch({ tweenType })} />
+        <SliderField label="Duration" value={config.duration} min={0.1} max={10} step={0.1} onChange={(duration) => patch({ duration })} suffix="s" />
+        {!hideDelay && <SliderField label="Delay" value={config.delay} min={0} max={5} step={0.1} onChange={(delay) => patch({ delay })} suffix="s" />}
+      </Section>
 
-      {/* Duration + Delay */}
-      <SliderField label="Duration" value={config.duration} min={0.1} max={10} step={0.1} onChange={n => set("duration", n)} suffix="s" />
-      <SliderField label="Delay" value={config.delay} min={0} max={5} step={0.1} onChange={n => set("delay", n)} suffix="s" />
-
-      {/* Property grid — split for fromTo, single otherwise */}
-      {config.tweenType === "fromTo" ? (
-        <div className="flex flex-col gap-4 pt-1">
-          <div className="relative rounded-md border border-border/70 p-4 pl-5 before:absolute before:left-0 before:top-4 before:bottom-4 before:w-0.5 before:rounded-r before:bg-muted-foreground/50">
-            <p className="text-[10px] font-mono font-semibold uppercase tracking-[0.08em] text-muted-foreground mb-3.5">From — Initial Properties</p>
-            <PropGrid
-              xVal={config.fromValues?.x ?? 0} xUnit={fromXUnit} onXUnit={setFromXUnit} onX={v => setFrom("x", v)}
-              yVal={config.fromValues?.y ?? 0} yUnit={fromYUnit} onYUnit={setFromYUnit} onY={v => setFrom("y", v)}
-              scale={config.fromValues?.scale ?? 1} onScale={n => setFrom("scale", n)}
-              rotation={config.fromValues?.rotation ?? 0} onRot={n => setFrom("rotation", n)}
-              rotationX={config.fromValues?.rotationX ?? 0} onRotX={n => setFrom("rotationX", n)}
-              rotationY={config.fromValues?.rotationY ?? 0} onRotY={n => setFrom("rotationY", n)}
-              skewX={config.fromValues?.skewX ?? 0} onSkewX={n => setFrom("skewX", n)}
-              skewY={config.fromValues?.skewY ?? 0} onSkewY={n => setFrom("skewY", n)}
-              opacity={config.fromValues?.opacity ?? 1} onOp={n => setFrom("opacity", n)}
-              filterType={config.fromValues?.filter?.type ?? "blur"}
-              onFilterType={t => setFrom("filter", { type: t, value: config.fromValues?.filter?.value ?? 0 })}
-              filterVal={config.fromValues?.filter?.value ?? 0}
-              onFilterVal={n => setFrom("filter", { type: config.fromValues?.filter?.type ?? "blur", value: n })}
-            />
-          </div>
-          <div className="relative rounded-md border border-primary/30 bg-primary/[0.04] p-4 pl-5 before:absolute before:left-0 before:top-4 before:bottom-4 before:w-0.5 before:rounded-r before:bg-primary">
-            <p className="text-[10px] font-mono font-semibold uppercase tracking-[0.08em] text-ring mb-3.5">To — Target Properties</p>
-            <PropGrid
-              xVal={config.x} xUnit={xUnit} onXUnit={setXUnit} onX={v => set("x", v)}
-              yVal={config.y} yUnit={yUnit} onYUnit={setYUnit} onY={v => set("y", v)}
-              scale={config.scale} onScale={n => set("scale", n)}
-              rotation={config.rotation} onRot={n => set("rotation", n)}
-              rotationX={config.rotationX} onRotX={n => set("rotationX", n)}
-              rotationY={config.rotationY} onRotY={n => set("rotationY", n)}
-              skewX={config.skewX} onSkewX={n => set("skewX", n)}
-              skewY={config.skewY} onSkewY={n => set("skewY", n)}
-              opacity={config.opacity} onOp={n => set("opacity", n)}
-              filterType={config.filter?.type ?? "blur"}
-              onFilterType={t => set("filter", { type: t, value: config.filter?.value ?? 0 })}
-              filterVal={config.filter?.value ?? 0}
-              onFilterVal={n => set("filter", { type: config.filter?.type ?? "blur", value: n })}
-            />
-          </div>
-        </div>
-      ) : (
-        <PropGrid
-          xVal={config.x} xUnit={xUnit} onXUnit={setXUnit} onX={v => set("x", v)}
-          yVal={config.y} yUnit={yUnit} onYUnit={setYUnit} onY={v => set("y", v)}
-          scale={config.scale} onScale={n => set("scale", n)}
-          rotation={config.rotation} onRot={n => set("rotation", n)}
-          rotationX={config.rotationX} onRotX={n => set("rotationX", n)}
-          rotationY={config.rotationY} onRotY={n => set("rotationY", n)}
-          skewX={config.skewX} onSkewX={n => set("skewX", n)}
-          skewY={config.skewY} onSkewY={n => set("skewY", n)}
-          opacity={config.opacity} onOp={n => set("opacity", n)}
-          filterType={config.filter?.type ?? "blur"}
-          onFilterType={t => set("filter", { type: t, value: config.filter?.value ?? 0 })}
-          filterVal={config.filter?.value ?? 0}
-          onFilterVal={n => set("filter", { type: config.filter?.type ?? "blur", value: n })}
+      {/* The curve always mirrors the chosen ease; dragging it makes a custom one */}
+      <Section title="Easing" changed={count(["ease"])} onReset={reset(["ease", "customEase"])}>
+        <SelectField label="Ease" value={config.ease} options={EASE_OPTIONS} onChange={(ease) => patch({ ease })} />
+        <TransitionField
+          label="Curve"
+          spec={easeToCurve(config.ease, config.customEase, config.duration).spec}
+          duration={config.duration}
+          onSpecChange={(customEase) => patch({ ease: "custom", customEase })}
+          panelId="texp-animation"
+          path="customEase"
         />
+      </Section>
+
+      {config.tweenType === "fromTo" ? (
+        <>
+          <Section title="From" changed={changedIn(config.fromValues ?? {}, allPose)} onReset={() => patch({ fromValues: defaultAnimationConfig.fromValues })}>
+            <PoseFields pose={config.fromValues ?? {}} keys={allPose} onChange={patchFrom} />
+          </Section>
+          <Section title="To" changed={count(allPose)} onReset={reset(allPose)}>
+            <PoseFields pose={config} keys={allPose} onChange={patch} />
+          </Section>
+        </>
+      ) : (
+        <>
+          <Section title="Move" changed={count(MOVE_KEYS)} onReset={reset(MOVE_KEYS)}>
+            <PoseFields pose={config} keys={MOVE_KEYS} onChange={patch} />
+          </Section>
+          <Section title="Look" changed={count(LOOK_KEYS)} onReset={reset(LOOK_KEYS)}>
+            <PoseFields pose={config} keys={LOOK_KEYS} onChange={patch} />
+          </Section>
+          <Section title="Tilt and skew" defaultOpen={false} changed={count(TILT_KEYS)} onReset={reset(TILT_KEYS)}>
+            <PoseFields pose={config} keys={TILT_KEYS} onChange={patch} />
+          </Section>
+        </>
       )}
 
-      {/* Repeat + Yoyo */}
-      <SliderField
-        label="Repeat Loops"
-        value={config.repeat}
-        min={-1}
-        max={20}
-        step={1}
-        onChange={n => set("repeat", Math.round(n))}
-        suffix="-1 = ∞"
-      />
-      <ToggleField label="Yoyo Loop" checked={config.yoyo} onChange={(c) => set("yoyo", c)} />
-    </div>
+      <Section title="Pivot and depth" defaultOpen={false} changed={count(["transformOrigin", "perspective"])} onReset={reset(["transformOrigin", "perspective"])}>
+        <SelectField label="Turns around" value={config.transformOrigin} options={PIVOTS} onChange={(transformOrigin) => patch({ transformOrigin })} />
+        {/* A viewing distance: small numbers sit close and exaggerate, 0 has no depth at all */}
+        <SliderField label="3D depth" value={config.perspective} min={0} max={2000} step={50} onChange={(perspective) => patch({ perspective })} suffix="px" />
+      </Section>
+
+      <Section title="Loop" defaultOpen={false} changed={count(["repeat", "yoyo"])} onReset={reset(["repeat", "yoyo"])}>
+        <RepeatFields repeat={config.repeat} yoyo={config.yoyo} onChange={patch} />
+      </Section>
+    </>
+  )
+}
+
+const LOOP_MODES = [
+  { value: "once", label: "Once" },
+  { value: "times", label: "Repeat" },
+  { value: "forever", label: "Forever" },
+] as const
+
+/** Repeat without the "-1 means forever" secret handshake. */
+export function RepeatFields({ repeat, yoyo, onChange }: { repeat: number; yoyo: boolean; onChange: (patch: { repeat?: number; yoyo?: boolean }) => void }) {
+  const mode = repeat < 0 ? "forever" : repeat === 0 ? "once" : "times"
+  return (
+    <>
+      <Segmented label="Loop" size="sm" value={mode} options={LOOP_MODES} onChange={(m) => onChange({ repeat: m === "forever" ? -1 : m === "once" ? 0 : Math.max(1, repeat) })} />
+      {mode === "times" && <SliderField label="Extra plays" value={repeat} min={1} max={20} step={1} onChange={(n) => onChange({ repeat: Math.round(n) })} />}
+      {mode !== "once" && <ToggleField label="Alternate direction" checked={yoyo} onChange={(c) => onChange({ yoyo: c })} />}
+    </>
   )
 }

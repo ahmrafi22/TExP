@@ -1,65 +1,49 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useMemo, useState } from "react"
+import { Check, Copy } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { Copy, Check } from "lucide-react"
+import { highlight } from "@/lib/highlight"
 
-interface CodeBlockProps {
-  label: string
-  icon: React.ReactNode
-  code: string
-  fileBadge?: string
-}
+/** Generated code with its file name, what to install first, and one obvious action. */
+export default function CodeBlock({ fileName, code, install }: { fileName: string; code: string; install?: string }) {
+  // Holds the text that was copied, so changing the code clears the tick
+  const [copied, setCopied] = useState<string | null>(null)
+  const tokens = useMemo(() => highlight(code), [code])
+  const isCopied = copied === code
 
-export default function CodeBlock({ label, icon, code, fileBadge }: CodeBlockProps) {
-  const [copied, setCopied] = useState(false)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  // Clear the "Copied" reset timer on unmount to avoid a stray state update
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current)
-    }
-  }, [])
-
-  const copy = () => {
-    const onDone = () => {
-      setCopied(true)
-      if (timerRef.current) clearTimeout(timerRef.current)
-      timerRef.current = setTimeout(() => setCopied(false), 2000)
-    }
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(code).then(onDone).catch(() => {
-        // Clipboard unavailable/denied (e.g. insecure context) — no-op feedback
-      })
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(text)
+    } catch {
+      toast.error("Couldn't reach the clipboard. Select the code and copy it by hand.")
     }
   }
 
   return (
-    <div className="relative group rounded-lg overflow-hidden border border-border">
-      <div className="flex items-center justify-between px-4 py-2 bg-muted/50 border-b border-border">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          {icon}
-          <span>{label}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          {fileBadge && <span className="text-[10px] font-mono text-muted-foreground/70">{fileBadge}</span>}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 px-2 text-xs gap-1.5"
-            onClick={copy}
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg">
+      <div className="code-panel flex h-12 shrink-0 items-center justify-between border-b border-white/8 pl-4 pr-2">
+        <span className="min-w-0 truncate font-mono text-xs opacity-75">{fileName}</span>
+        {install && (
+          <button
+            type="button"
+            onClick={() => void copy(install)}
+            title="Copy the install command"
+            className="ml-auto mr-3 hidden min-w-0 cursor-pointer items-center gap-2 truncate rounded-md px-2 py-1 font-mono text-xs opacity-75 transition-opacity hover:opacity-100 md:flex"
           >
-            {copied ? (
-              <><Check className="h-3.5 w-3.5 text-ring" /> Copied</>
-            ) : (
-              <><Copy className="h-3.5 w-3.5" /> Copy</>
-            )}
-          </Button>
-        </div>
+            {copied === install ? <Check className="h-3.5 w-3.5 shrink-0" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
+            {install}
+          </button>
+        )}
+        <Button size="sm" className="mb-0.5 h-8 w-24 gap-1.5 text-xs" onClick={() => void copy(code)}>
+          {isCopied ? <Check /> : <Copy />}
+          {isCopied ? "Copied" : "Copy"}
+        </Button>
       </div>
-      <pre className="code-panel p-4 text-sm overflow-auto max-h-[350px] min-h-[200px] custom-scrollbar">
-        <code>{code}</code>
+      <pre className="code-panel custom-scrollbar min-h-0 flex-1 select-text overflow-auto p-4 font-mono text-[12.5px] leading-relaxed" tabIndex={0} aria-label={fileName}>
+        <code>{tokens}</code>
       </pre>
     </div>
   )

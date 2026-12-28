@@ -2,20 +2,30 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { gsap } from "gsap"
-import { Play, Pause, RotateCcw, Gauge } from "lucide-react"
+import { ListVideo, SkipBack } from "lucide-react"
 import { useTimelineProjectStore, useTimelineUiStore } from "@/store/use-timeline-store"
+import { useChromeStore } from "@/store/use-chrome-store"
 import { Button } from "@/components/ui/button"
-import { buildGsapTimeline, computeLayout, itemCycleDuration, validateProject } from "@/utils/timeline-builder"
-import { computeTextStyles, resetAndPrepareElement, resolveTargets } from "@/lib/animation-engine"
+import { EmptyState } from "@/components/panel"
+import Segmented from "@/components/segmented"
+import { IconButton } from "@/components/tip"
+import { PlayKey, Scrubber, TimeReadout } from "@/components/transport"
+import { buildGsapTimeline, computeLayout, itemCycleDuration, placementStyles, resolveItemPos, STAGE_CONTAINER, trackTextStyles, validateProject } from "@/utils/timeline-builder"
+import { resetAndPrepareElement, resolveTargets } from "@/lib/animation-engine"
+import { blocksCanvasShortcut } from "@/lib/keyboard"
 import { cn } from "@/lib/utils"
 import type { TimelineItem } from "@/types/timeline"
 import DialTimelineBridge from "@/components/dial-timeline-bridge"
 
-/** Default placement when an item has no stored pos — even vertical stack. */
-function fallbackPos(index: number, total: number): { xp: number; yp: number } {
-  const yp = total <= 1 ? 0 : ((index + 0.5) / total) * 72 - 36
-  return { xp: 0, yp: Math.round(yp * 100) / 100 }
-}
+// Last autoplay request already played. Module-level so it survives switching
+// modes: a remount must not replay an old request, only a new one.
+let handledAutoplay = 0
+
+const SPEEDS = [
+  { value: "0.5", label: "½×" },
+  { value: "1", label: "1×" },
+  { value: "2", label: "2×" },
+] as const
 
 function clampPct(n: number): number {
   return Math.min(48, Math.max(-48, n))
@@ -25,6 +35,10 @@ export default function TimelinePreview() {
   const tlRef = useRef<gsap.core.Timeline | null>(null)
   const itemElsRef = useRef<Record<string, HTMLElement>>({})
   const lastSyncRef = useRef(0)
+  // Parked at the end showing the finished composition, rather than scrubbed there
+  const restingRef = useRef(true)
+  // Where the playhead was when an edit rebuilt the timeline
+  const heldRef = useRef<{ time: number; playing: boolean } | null>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
   const dockSlotRef = useRef<HTMLDivElement>(null)
 
@@ -36,13 +50,13 @@ export default function TimelinePreview() {
   const isPlaying = useTimelineUiStore((s) => s.isPlaying)
   const setCurrentTime = useTimelineUiStore((s) => s.setCurrentTime)
   const setIsPlaying = useTimelineUiStore((s) => s.setIsPlaying)
+  const setTimelinePanel = useChromeStore((s) => s.setTimelinePanel)
   const speed = useTimelineUiStore((s) => s.speed)
   const setSpeed = useTimelineUiStore((s) => s.setSpeed)
   const selectedItemId = useTimelineUiStore((s) => s.selectedItemId)
   const setSelectedItem = useTimelineUiStore((s) => s.setSelectedItem)
   const setLiveItemPos = useTimelineUiStore((s) => s.setLiveItemPos)
   const autoplayNonce = useTimelineUiStore((s) => s.autoplayNonce)
-  const lastAutoplayRef = useRef(0)
 
   // Live drag override — committed to the store once on pointerup so the GSAP
   // timeline isn't rebuilt on every pointermove.
@@ -79,12 +93,7 @@ export default function TimelinePreview() {
 
   // ── Rebuild the GSAP timeline when the project data actually changes ──────
   useEffect(() => {
-    const previous = tlRef.current
-    if (previous) {
-      try { previous.kill() } catch { /* noop */ }
-      tlRef.current = null
-    }
-    gsap.ticker.remove(refreshPlayhead)
+    const held = heldRef.current
 
     if (!canPlay) {
       setCurrentTime(0)
@@ -97,7 +106,7 @@ export default function TimelinePreview() {
     for (const item of sortedItems) {
       const el = itemElsRef.current[item.id]
       if (!el) continue
-      resetAndPrepareElement(el, computeTextStyles(item.animation.customStyles), item.text, item.splitTextConfig)
+      resetAndPrepareElement(el, trackTextStyles(item.animation.customStyles), item.text, item.splitTextConfig)
       const target = resolveTargets(el, item.splitTextConfig)
       if (target && (!Array.isArray(target) || target.length > 0)) targets[item.id] = target
     }
@@ -110,10 +119,17 @@ export default function TimelinePreview() {
     })
 
     gsap.ticker.add(refreshPlayhead)
-    setCurrentTime(0)
-    setIsPlaying(false)
+    // Editing shouldn't move the playhead. With nothing scrubbed it rests at the
+    // end, where the finished composition is visible and can be arranged.
+    const end = Math.min(nextTl.duration(), totalDisplay)
+    restingRef.current = !held
+    nextTl.time(held ? Math.min(held.time, end) : end, true)
+    if (held?.playing) nextTl.timeScale(speed).play()
+    setCurrentTime(nextTl.time())
+    setIsPlaying(!!held?.playing)
 
     return () => {
+      heldRef.current = restingRef.current || nextTl.progress() >= 1 ? null : { time: nextTl.time(), playing: nextTl.isActive() }
       gsap.ticker.remove(refreshPlayhead)
       try { nextTl.kill() } catch { /* noop */ }
       if (tlRef.current === nextTl) tlRef.current = null
@@ -125,13 +141,18 @@ export default function TimelinePreview() {
   // so tlRef already points at the fresh timeline. Plays it from 0 once per
   // request, mirroring how Text mode plays a preset the moment it's clicked.
   useEffect(() => {
-    if (autoplayNonce === lastAutoplayRef.current) return
-    lastAutoplayRef.current = autoplayNonce
-    const tl = tlRef.current
-    if (!tl) return
-    tl.timeScale(speed)
-    tl.progress(0).play()
-    setIsPlaying(true)
+    if (autoplayNonce === handledAutoplay) return
+    // Next frame: StrictMode re-runs mount effects, which rebuilds the timeline.
+    const raf = requestAnimationFrame(() => {
+      handledAutoplay = autoplayNonce
+      restingRef.current = false
+      const tl = tlRef.current
+      if (!tl) return
+      tl.timeScale(speed)
+      tl.progress(0).play()
+      setIsPlaying(true)
+    })
+    return () => cancelAnimationFrame(raf)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoplayNonce])
 
@@ -140,7 +161,8 @@ export default function TimelinePreview() {
     const tl = tlRef.current
     if (!tl) return
     setIsPlaying(true)
-    if (tl.progress() >= 1) tl.progress(0).pause()
+    if (restingRef.current || tl.progress() >= 1) tl.progress(0).pause()
+    restingRef.current = false
     tl.timeScale(speed)
     tl.play()
   }, [speed, setIsPlaying])
@@ -155,6 +177,7 @@ export default function TimelinePreview() {
   const restart = useCallback(() => {
     const tl = tlRef.current
     if (!tl) return
+    restingRef.current = false
     setIsPlaying(true)
     tl.timeScale(speed)
     tl.progress(0).play()
@@ -168,6 +191,7 @@ export default function TimelinePreview() {
   const handleScrub = useCallback((value: number) => {
     const tl = tlRef.current
     if (!tl) return
+    restingRef.current = false
     tl.pause()
     tl.timeScale(speed)
     const safe = Math.min(1, Math.max(0, value / Math.max(0.001, totalDisplay)))
@@ -178,8 +202,7 @@ export default function TimelinePreview() {
   // Keyboard space → toggle (skip when typing in inputs)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return
+      if (blocksCanvasShortcut(e.target)) return
       if (e.code === "Space") {
         e.preventDefault()
         toggle()
@@ -205,7 +228,7 @@ export default function TimelinePreview() {
       const rect = container.getBoundingClientRect()
       const startX = e.clientX
       const startY = e.clientY
-      const base = item.pos ?? fallbackPos(index, total)
+      const base = resolveItemPos(item, index, total)
       let moved = false
 
       const handleMove = (ev: PointerEvent) => {
@@ -237,18 +260,18 @@ export default function TimelinePreview() {
     },
     [setSelectedItem, updateItem, setLiveItemPos],
   )
-  const progressPct = totalDisplay > 0 ? (currentTime / totalDisplay) * 100 : 0
   const total = sortedItems.length
 
   return (
-    <div className="flex flex-col h-full gap-3">
+    <div className="flex h-full flex-col">
       {/* DialKit timeline dock — aligned over the transport card's slot */}
       <DialTimelineBridge getTl={() => tlRef.current} slotRef={dockSlotRef} />
 
       {/* Artboard */}
       <div
         ref={canvasRef}
-        className="relative flex-1 min-h-0 rounded-lg border border-border bg-canvas-bg canvas-grid overflow-hidden"
+        className="stage canvas-grid relative min-h-0 flex-1 overflow-hidden bg-canvas-bg"
+        style={STAGE_CONTAINER}
         onPointerDown={(e) => {
           // Click empty canvas → deselect
           if (e.target === e.currentTarget) setSelectedItem(null)
@@ -257,7 +280,7 @@ export default function TimelinePreview() {
         {hasItems ? (
           sortedItems.map((item, index) => {
             const override = dragPos && dragPos.id === item.id ? dragPos : null
-            const pos = override ?? item.pos ?? fallbackPos(index, total)
+            const pos = override ?? resolveItemPos(item, index, total)
             const isSelected = selectedItemId === item.id
             // Style-tab overflow toggles — clip the text element's box so split
             // children and masked reveals stay inside it (artboard itself is
@@ -266,23 +289,19 @@ export default function TimelinePreview() {
             return (
               /* Positioning wrapper — owns layout placement so GSAP can own the
                  animation transforms on the inner element without conflicts.
-                 fit-content keeps short lines centered while the 90% cap lets
+                 max-content keeps short lines centered while the 90% cap lets
                  longer text wrap before it reaches the artboard edge. */
               <div
                 key={item.id}
-                className="absolute w-fit max-w-[90%]"
-                style={{
-                  left: `${50 + pos.xp}%`,
-                  top: `${50 + pos.yp}%`,
-                  transform: "translate(-50%, -50%)",
-                }}
+                data-track-slot={item.id}
+                style={placementStyles(item, pos)}
               >
                 <div
                   onPointerDown={(e) => startItemDrag(item, index, total, e)}
                   className={cn(
                     "relative cursor-grab active:cursor-grabbing select-none",
                     isSelected &&
-                      "after:absolute after:-inset-2 after:border after:border-ring/70 after:rounded-md after:pointer-events-none"
+                      "after:pointer-events-none after:absolute after:-inset-2 after:rounded-md after:border-2 after:border-ring"
                   )}
                   title={item.label}
                 >
@@ -293,7 +312,7 @@ export default function TimelinePreview() {
                       at rest, without changing the element's layout size. */}
                   <div
                     className={cn("w-fit max-w-full", clipText && "overflow-hidden")}
-                    style={clipText ? { padding: "0.1em 0.06em", margin: "-0.1em -0.06em" } : undefined}
+                    style={clipText ? { padding: "0.1em 0.06em", margin: "-0.1em -0.06em", maxWidth: "calc(100% + 0.12em)" } : undefined}
                   >
                     <div
                       data-timeline-item-id={item.id}
@@ -301,8 +320,8 @@ export default function TimelinePreview() {
                         if (el) itemElsRef.current[item.id] = el
                         else delete itemElsRef.current[item.id]
                       }}
-                      className="timeline-item max-w-full whitespace-normal wrap-break-word text-center"
-                      style={computeTextStyles(item.animation.customStyles)}
+                      className="timeline-item max-w-full whitespace-normal wrap-break-word"
+                      style={trackTextStyles(item.animation.customStyles)}
                     >
                       {!item.splitTextConfig.enabled && item.text}
                     </div>
@@ -312,17 +331,15 @@ export default function TimelinePreview() {
             )
           })
         ) : (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <div className="text-sm text-muted-foreground/70 text-center max-w-xs leading-relaxed">
-              Pick an animation preset from the left panel to begin composing your sequence.
-            </div>
-          </div>
+          <EmptyState icon={ListVideo} title="An empty stage">
+            <Button size="sm" className="h-8 text-xs" onClick={() => setTimelinePanel("presets")}>Browse presets</Button>
+          </EmptyState>
         )}
       </div>
 
       {/* Validation strip */}
       {errors.length > 0 && (
-        <div className="px-3 py-1.5 rounded-lg text-[11px] bg-warning/10 border border-warning/25 text-warning space-y-0.5">
+        <div role="status" className="space-y-0.5 border-t border-border bg-card px-4 py-2 text-xs text-warning">
           {errors.map((e, i) => (
             <div key={i} className="flex items-center gap-1.5">
               <span className={cn("w-1.5 h-1.5 rounded-full", e.level === "error" ? "bg-destructive" : "bg-warning")} />
@@ -334,49 +351,22 @@ export default function TimelinePreview() {
 
       {/* Transport + DialKit timeline — one card. The dock is portaled to
           <body>; DialTimelineBridge aligns it over the slot below. */}
-      <div className="bg-card/90 border border-border rounded-xl px-3 py-2 flex flex-col gap-2">
+      <div className="flex flex-col gap-2 border-t border-border bg-card px-4 pb-3 pt-2.5">
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            <Button size="sm" variant="ghost" onClick={toggle} disabled={!canPlay} className="h-8 w-8 p-0" title="Play / Pause (Space)">
-              {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 fill-current" />}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={restart} disabled={!canPlay} className="h-8 w-8 p-0" title="Restart">
-              <RotateCcw className="h-4 w-4" />
-            </Button>
-          </div>
-
-          <input
-            type="range"
-            min={0}
-            max={Math.max(0.001, totalDisplay)}
-            step={0.01}
-            value={Math.min(currentTime, totalDisplay)}
-            onChange={(e) => handleScrub(parseFloat(e.target.value))}
-            disabled={!canPlay}
-            className="flex-1 h-1.5 cursor-pointer "
-            aria-label="Scrub"
-            style={{ background: `linear-gradient(to right, var(--primary) ${progressPct}%, var(--border) ${progressPct}%)` }}
+          <PlayKey playing={isPlaying} onClick={toggle} disabled={!canPlay} />
+          <IconButton label="Play from the start" side="top" className="rounded-full" onClick={restart} disabled={!canPlay}>
+            <SkipBack className="h-4 w-4" />
+          </IconButton>
+          <Scrubber time={currentTime} total={totalDisplay} onScrub={handleScrub} disabled={!canPlay} />
+          <span className="hidden sm:block"><TimeReadout time={currentTime} total={layout.totalDuration} /></span>
+          <Segmented
+            label="Playback speed"
+            size="sm"
+            value={String(speed) as (typeof SPEEDS)[number]["value"]}
+            options={SPEEDS}
+            onChange={(v) => setSpeed(Number(v))}
+            className="hidden w-[132px] sm:grid"
           />
-
-          <div className="text-[11px] font-mono text-muted-foreground whitespace-nowrap tabular-nums">
-            {formatTime(currentTime)} / {Number.isFinite(layout.totalDuration) ? formatTime(layout.totalDuration) : "∞"}
-          </div>
-
-          <div className="flex items-center gap-1">
-            <Gauge className="h-3.5 w-3.5 text-muted-foreground" />
-            {[0.5, 1, 2].map((s) => (
-              <button
-                key={s}
-                onClick={() => setSpeed(s)}
-                className={cn(
-                  "px-1.5 py-0.5 rounded text-[10px] font-medium transition-all",
-                  speed === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {s}x
-              </button>
-            ))}
-          </div>
         </div>
 
         {/* Reserved slot — the portaled dock is aligned on top of this */}
@@ -384,11 +374,4 @@ export default function TimelinePreview() {
       </div>
     </div>
   )
-}
-
-function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds)) return "∞"
-  const m = Math.floor(seconds / 60)
-  const s = seconds % 60
-  return `${m}:${s.toFixed(1).padStart(4, "0")}`
 }

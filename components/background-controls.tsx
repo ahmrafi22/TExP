@@ -1,16 +1,26 @@
 "use client"
 
 import type { BackgroundConfig } from "@/types/animation"
-import { usePlaygroundStore } from "@/store/use-playground-store"
+import { defaultBackgroundConfig, usePlaygroundStore } from "@/store/use-playground-store"
 import { useShallow } from "zustand/react/shallow"
 import { DialScope, SelectField, ColorField } from "@/components/dial-controls"
+import { Section } from "@/components/panel"
+import Segmented from "@/components/segmented"
 import { ImageControl } from "dialkit"
 
 const backgroundStyles = [
-  { value: "solid", label: "Solid Color" },
-  { value: "gradient", label: "Gradient Fill" },
-  { value: "image", label: "Image Artboard" },
-]
+  { value: "auto", label: "Theme" },
+  { value: "solid", label: "Color" },
+  { value: "gradient", label: "Gradient" },
+  { value: "image", label: "Image" },
+] as const
+
+type BackgroundStyle = (typeof backgroundStyles)[number]["value"]
+
+const gradientTypes = [
+  { value: "linear", label: "Linear" },
+  { value: "radial", label: "Radial" },
+] as const
 
 const linearDirections = [
   { value: "to right", label: "To Right →" },
@@ -45,12 +55,12 @@ export default function BackgroundControls() {
     })),
   )
 
-  const handleTypeChange = (type: "solid" | "gradient" | "image") => {
-    if (type === "solid" && config.type !== "solid") {
-      onChange({ ...config, type, color: "auto" })
-    } else {
-      onChange({ ...config, type })
-    }
+  // "Theme" is stored as a solid whose colour is "auto"
+  const style: BackgroundStyle = config.type === "solid" && config.color === "auto" ? "auto" : config.type
+  const handleStyleChange = (next: BackgroundStyle) => {
+    if (next === "auto") onChange({ ...config, type: "solid", color: "auto" })
+    else if (next === "solid") onChange({ ...config, type: "solid", color: config.color === "auto" ? "#1d2433" : config.color })
+    else onChange({ ...config, type: next })
   }
 
   const handleColorChange = (color: string) => {
@@ -66,99 +76,36 @@ export default function BackgroundControls() {
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <SelectField
-        label="Background Style"
-        value={config.type}
-        options={backgroundStyles}
-        onChange={(v) => handleTypeChange(v as "solid" | "gradient" | "image")}
-      />
+    <Section title="Background" changed={style === "auto" ? 0 : 1} onReset={() => onChange(structuredClone(defaultBackgroundConfig))}>
+      <Segmented label="Background" size="sm" value={style} options={backgroundStyles} onChange={handleStyleChange} />
 
-      {config.type === "solid" && (
-        <div className="flex flex-col gap-2 pt-1.5 animate-fade-in duration-200">
-          <div className="flex items-center gap-1.5 p-1 rounded-lg bg-muted/30 border border-border/60">
-            <button
-              type="button"
-              onClick={() => handleColorChange("auto")}
-              className={`flex-1 h-7 text-[11px] font-semibold rounded-md transition-all ${
-                config.color === "auto"
-                  ? "bg-background text-foreground"
-                  : "text-muted-foreground/60 hover:text-foreground"
-              }`}
-            >
-              Auto (Theme)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleColorChange("#ffffff")}
-              className={`flex-1 h-7 text-[11px] font-semibold rounded-md transition-all ${
-                config.color !== "auto"
-                  ? "bg-background text-foreground"
-                  : "text-muted-foreground/60 hover:text-foreground"
-              }`}
-            >
-              Custom HEX
-            </button>
-          </div>
-          {config.color !== "auto" && (
-            <ColorField label="Solid Color" value={config.color} onChange={handleColorChange} />
-          )}
-        </div>
-      )}
+      {style === "solid" && <ColorField label="Color" value={config.color} onChange={handleColorChange} />}
 
-      {config.type === "gradient" && (
-        <div className="flex flex-col gap-2 pt-1.5 animate-fade-in duration-200">
+      {style === "gradient" && (
+        <>
           <div
-            className="h-10 rounded-lg border border-border/60 shadow-inner relative overflow-hidden"
-            style={{
-              background: config.gradient.type === "radial"
-                ? `radial-gradient(${config.gradient.direction}, ${config.gradient.colors.join(", ")})`
-                : `linear-gradient(${config.gradient.direction}, ${config.gradient.colors.join(", ")})`,
-            }}
+            className="h-10 rounded-md shadow-[inset_0_0_0_1px_var(--border)]"
+            style={{ background: `${config.gradient.type}-gradient(${config.gradient.direction}, ${config.gradient.colors.join(", ")})` }}
+            role="img"
             aria-label="Gradient preview"
-          >
-            <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.06)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.06)_1px,transparent_1px)] bg-[size:8px_8px] opacity-30 pointer-events-none" />
-          </div>
-
+          />
+          <Segmented label="Gradient type" size="sm" value={config.gradient.type} options={gradientTypes} onChange={(type) => handleGradientChange({ type })} />
+          <ColorField label="Start" value={config.gradient.colors[0]} onChange={(v) => handleGradientChange({ colors: [v, config.gradient.colors[1]] })} />
+          <ColorField label="End" value={config.gradient.colors[1]} onChange={(v) => handleGradientChange({ colors: [config.gradient.colors[0], v] })} />
           <SelectField
-            label="Gradient Type"
-            value={config.gradient.type}
-            options={[
-              { value: "linear", label: "Linear Gradient" },
-              { value: "radial", label: "Radial Gradient" },
-            ]}
-            onChange={(type) => handleGradientChange({ type: type as "linear" | "radial" })}
-          />
-
-          <ColorField
-            label="Color Start"
-            value={config.gradient.colors[0]}
-            onChange={(v) => handleGradientChange({ colors: [v, config.gradient.colors[1]] })}
-          />
-          <ColorField
-            label="Color End"
-            value={config.gradient.colors[1]}
-            onChange={(v) => handleGradientChange({ colors: [config.gradient.colors[0], v] })}
-          />
-
-          <SelectField
-            label="Direction & Spread"
+            label="Direction"
             value={config.gradient.direction}
             options={config.gradient.type === "linear" ? linearDirections : radialDirections}
             onChange={(direction) => handleGradientChange({ direction })}
           />
-        </div>
+        </>
       )}
 
-      {config.type === "image" && (
-        <DialScope className="pt-1.5 animate-fade-in duration-200">
-          <ImageControl
-            label="Background Image"
-            value={config.image ?? ""}
-            onChange={(v) => onChange({ ...config, image: v || null })}
-          />
+      {style === "image" && (
+        <DialScope>
+          <ImageControl label="Image" value={config.image ?? ""} onChange={(v) => onChange({ ...config, image: v || null })} />
         </DialScope>
       )}
-    </div>
+    </Section>
   )
 }

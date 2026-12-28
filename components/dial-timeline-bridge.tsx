@@ -1,8 +1,8 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { DialTimeline, useDialTimeline } from "dialkit"
-import type { TimelineConfig, TransitionConfig } from "dialkit"
+import { DialStore, DialTimeline, useDialTimeline } from "dialkit"
+import type { DialValue, TimelineConfig, TransitionConfig } from "dialkit"
 import { useTheme } from "next-themes"
 import type { gsap } from "gsap"
 import { useTimelineProjectStore, useTimelineUiStore } from "@/store/use-timeline-store"
@@ -65,7 +65,8 @@ function buildConfig(project: TimelineProject): BuiltConfig {
   const config: TimelineConfig = { duration: Math.max(1, Math.round(total * 100) / 100) }
   const keyOf = new Map<string, string>()
   const used = new Set<string>()
-  for (const e of layout.entries) {
+  // Lanes follow the track list, so row n is always track n (and its colour)
+  for (const e of [...layout.entries].sort((a, b) => a.item.order - b.item.order)) {
     if (!(e.item.duration > 0)) continue
     const key = clipKey(e.item, used)
     keyOf.set(e.item.id, key)
@@ -119,11 +120,38 @@ export default function DialTimelineBridge({ getTl, slotRef }: DialTimelineBridg
     })
   }, [])
 
+  // DialKit keeps its own clip values when the config changes, and restarts its
+  // playhead at zero. So after an edit made elsewhere, hand it the new values
+  // and the real time before anything it reports counts as the user's doing.
+  const [mounted, setMounted] = useState(false)
+  const adoptedRef = useRef<unknown>(null)
+  const editedInDockRef = useRef(false)
+  useEffect(() => {
+    if (editedInDockRef.current) {
+      editedInDockRef.current = false
+      adoptedRef.current = config
+    } else {
+      const updates: Record<string, DialValue> = {}
+      for (const key of keyOf.values()) {
+        const clip = config[key] as unknown as { at: number; duration: number; transition: TransitionConfig }
+        updates[`${key}.at`] = clip.at
+        updates[`${key}.duration`] = clip.duration
+        updates[`${key}.transition`] = clip.transition
+      }
+      DialStore.updateValues(DIAL_TIMELINE_ID, updates)
+    }
+    const raf = requestAnimationFrame(() => {
+      tlRef.current.seek(useTimelineUiStore.getState().currentTime)
+      adoptedRef.current = config
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [config, keyOf, mounted])
+
   // 2b. Dock → GSAP: the dock's play/pause/scrub drives the canvas timeline.
   const prevPlaying = useRef(false)
   useEffect(() => {
     const g = getTlRef.current()
-    if (!g) return
+    if (!g || adoptedRef.current !== config) return
     if (tl.playing && !prevPlaying.current) {
       tlRef.current.pause() // the dock never self-advances — GSAP owns playback
       g.play()
@@ -133,11 +161,14 @@ export default function DialTimelineBridge({ getTl, slotRef }: DialTimelineBridg
       g.pause(tl.time) // scrub
     }
     prevPlaying.current = tl.playing
-  }, [tl.time, tl.playing])
+  }, [tl.time, tl.playing, config])
 
   // 3. Dock edits → project store: compare live clip values against the
   // mapped config; any drift is a user edit (move / resize / curve).
   useEffect(() => {
+    // Until the dock has taken on this config its values are the previous ones,
+    // and writing those back would undo the edit that produced it.
+    if (adoptedRef.current !== config) return
     const values = tl as unknown as Record<string, { at: number; duration: number; transition?: TransitionConfig } | undefined>
     const mapped = config as unknown as Record<string, { at: number; duration: number; transition: TransitionConfig } | undefined>
     for (const item of project.items) {
@@ -163,7 +194,10 @@ export default function DialTimelineBridge({ getTl, slotRef }: DialTimelineBridg
         patch.ease = "custom"
         patch.animation = { ...item.animation, customEase: spec }
       }
-      if (Object.keys(patch).length > 0) updateItem(item.id, patch)
+      if (Object.keys(patch).length > 0) {
+        editedInDockRef.current = true
+        updateItem(item.id, patch)
+      }
     }
   }, [tl, config, keyOf, project, updateItem])
 
@@ -211,7 +245,6 @@ export default function DialTimelineBridge({ getTl, slotRef }: DialTimelineBridg
   // The dock IS the timeline now (the old custom ruler section was removed),
   // so it stays expanded; users can still collapse it via its chevron.
   // Client-only mount: the dock's motion internals don't SSR-hydrate cleanly.
-  const [mounted, setMounted] = useState(false)
   useEffect(() => { setMounted(true) }, [])
   if (!mounted) return null
   return <DialTimeline theme={theme} productionEnabled defaultVisible defaultOpen />

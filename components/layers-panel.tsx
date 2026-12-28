@@ -1,211 +1,112 @@
 "use client"
 
-import React from "react"
+import type { CSSProperties, ReactNode } from "react"
+import { ChevronRight, Image as ImageIcon, Scissors, Sparkles, Type, type LucideIcon } from "lucide-react"
+import { PanelHeader } from "@/components/panel"
 import { usePlaygroundStore } from "@/store/use-playground-store"
-import { Layers, Type, Sparkles, Box, Eye, Activity, Zap, Sliders, Image } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
+import { useChromeStore, type InspectorTab } from "@/store/use-chrome-store"
+import type { AnimationConfig, BackgroundConfig } from "@/types/animation"
 
+const SPLIT_LABELS = { chars: "By letter", words: "By word", lines: "By line" }
 const TWEEN_LABELS: Record<string, string> = { to: "To", from: "From", fromTo: "From → To" }
-const SPLIT_LABELS: Record<string, string> = { chars: "character", words: "word", lines: "line" }
 
+function changedValues(config: AnimationConfig): [string, string][] {
+  const unit = (v: number | string, u: string) => (typeof v === "string" ? v : `${v}${u}`)
+  const all: [string, string, boolean][] = [
+    ["X", unit(config.x, "px"), config.x !== 0],
+    ["Y", unit(config.y, "px"), config.y !== 0],
+    ["Scale", `${config.scale}`, config.scale !== 1],
+    ["Rotate", `${config.rotation}°`, config.rotation !== 0],
+    ["Rotate X", `${config.rotationX}°`, config.rotationX !== 0],
+    ["Rotate Y", `${config.rotationY}°`, config.rotationY !== 0],
+    ["Skew X", `${config.skewX}°`, config.skewX !== 0],
+    ["Skew Y", `${config.skewY}°`, config.skewY !== 0],
+    ["Opacity", `${config.opacity}`, config.opacity !== 1],
+    ["Depth", `${config.perspective}px`, config.perspective > 0],
+    [config.filter.type, `${config.filter.value}${config.filter.type === "blur" ? "px" : "%"}`, config.filter.value > 0],
+  ]
+  return all.filter(([, , changed]) => changed).map(([label, value]) => [label, value])
+}
+
+function backgroundSummary(bg: BackgroundConfig): { label: string; swatch: CSSProperties } {
+  if (bg.type === "gradient") {
+    const { type, direction, colors } = bg.gradient
+    return { label: type === "radial" ? "Radial gradient" : "Linear gradient", swatch: { background: `${type}-gradient(${direction}, ${colors.join(", ")})` } }
+  }
+  if (bg.type === "image") {
+    return { label: bg.image ? "Image" : "No image yet", swatch: bg.image ? { backgroundImage: `url("${bg.image}")`, backgroundSize: "cover" } : {} }
+  }
+  return bg.color === "auto" ? { label: "Follows theme", swatch: { background: "var(--canvas-bg)" } } : { label: bg.color, swatch: { background: bg.color } }
+}
+
+/** What's on the artboard, back to front. Each row opens the controls that own it. */
 export default function LayersPanel() {
   const text = usePlaygroundStore((s) => s.text)
-  const splitTextConfig = usePlaygroundStore((s) => s.splitTextConfig)
-  const animationConfig = usePlaygroundStore((s) => s.animationConfig)
+  const split = usePlaygroundStore((s) => s.splitTextConfig)
+  const config = usePlaygroundStore((s) => s.animationConfig)
+  const background = usePlaygroundStore((s) => s.backgroundConfig)
   const isAnimating = usePlaygroundStore((s) => s.isAnimating)
 
-  const activeTransforms: { label: string; value: string | number }[] = []
-  if (animationConfig.x !== 0) activeTransforms.push({ label: "X", value: animationConfig.x })
-  if (animationConfig.y !== 0) activeTransforms.push({ label: "Y", value: animationConfig.y })
-  if (animationConfig.scale !== 1) activeTransforms.push({ label: "Scale", value: animationConfig.scale })
-  if (animationConfig.rotation !== 0) activeTransforms.push({ label: "Rot", value: `${animationConfig.rotation}°` })
-  if (animationConfig.rotationX !== 0) activeTransforms.push({ label: "RotX", value: `${animationConfig.rotationX}°` })
-  if (animationConfig.rotationY !== 0) activeTransforms.push({ label: "RotY", value: `${animationConfig.rotationY}°` })
-  if (animationConfig.skewX !== 0) activeTransforms.push({ label: "SkewX", value: `${animationConfig.skewX}°` })
-  if (animationConfig.skewY !== 0) activeTransforms.push({ label: "SkewY", value: `${animationConfig.skewY}°` })
-  if (animationConfig.opacity !== 1) activeTransforms.push({ label: "Opacity", value: animationConfig.opacity })
-  if (animationConfig.filter.value > 0) {
-    activeTransforms.push({
-      label: "Filter",
-      value: `${animationConfig.filter.type}(${animationConfig.filter.value}${animationConfig.filter.type === "blur" ? "px" : "%"})`,
-    })
-  }
-
-  // The pieces the text actually splits into (mirrors what the engine targets)
-  const splitTargets = splitTextConfig.type === "chars"
-    ? Array.from(text)
-    : text.split(/\s+/).filter(Boolean)
-
-  const bg = animationConfig.customStyles.background
-  const bgLabel = bg !== "transparent" && bg !== "auto" ? bg : "Default"
-
-  const easeLabel = animationConfig.ease === "custom"
-    ? (animationConfig.customEase?.type === "spring" ? "spring" : "bezier")
-    : animationConfig.ease
-
-  const stat = "flex items-baseline justify-between gap-2 min-w-0"
-  const statLabel = "text-[9px] uppercase tracking-wider text-muted-foreground shrink-0"
-  const statValue = "text-[10px] font-mono font-medium text-foreground tnum truncate"
+  const pieces = split.type === "chars" ? Array.from(text.replace(/\s/g, "")) : text.split(/\s+/).filter(Boolean)
+  const values = changedValues(config)
+  const ease = config.ease === "custom" ? (config.customEase?.type === "spring" ? "Spring" : "Custom curve") : config.ease
+  const bg = backgroundSummary(background)
 
   return (
-    <div className="flex flex-col h-full bg-card">
-      <div className="px-3.5 py-3 border-b border-border flex items-center justify-between shrink-0">
-        <div>
-          <span className="flex items-center gap-2 text-[10px] font-mono font-semibold uppercase tracking-widest text-foreground">
-            <Layers className="h-3.5 w-3.5 text-muted-foreground" />
-            Scene Layers
+    <div className="flex h-full min-h-0 flex-col">
+      <PanelHeader title="Layers">
+        {isAnimating && <span className="flex items-center gap-2 pr-2 text-xs text-foreground"><span className="led" data-on="true" /> Playing</span>}
+      </PanelHeader>
+      <div className="custom-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+        <LayerRow icon={Type} title="Text" value={`${config.customStyles.fontSize.toUpperCase()} ${config.customStyles.fontWeight}`} tab="style">
+          <span className="line-clamp-3 break-words text-[13px] font-semibold text-foreground">{text || "Empty"}</span>
+        </LayerRow>
+
+        <LayerRow icon={Sparkles} title="Motion" value={TWEEN_LABELS[config.tweenType]} tab="motion">
+          <span className="block font-mono text-[11px] text-muted-foreground tnum">
+            {config.duration}s · {ease}
+            {config.repeat !== 0 && ` · ${config.repeat < 0 ? "∞" : `×${config.repeat + 1}`}`}
           </span>
-          <p className="mt-1 text-[11px] text-muted-foreground">Live structure and animation targets</p>
-        </div>
-        {isAnimating && (
-          <Badge variant="outline" className="h-4 gap-1 border-primary/35 px-1 text-[9px] font-mono text-ring animate-pulse">
-            <Activity className="h-2.5 w-2.5" />
-            LIVE
-          </Badge>
-        )}
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2 custom-scrollbar">
-        <div className="overflow-hidden rounded-md border border-border wash-5">
-          <div className="flex h-9 items-center justify-between border-b border-border/70 px-2.5 text-[10px]">
-            <span className="flex items-center gap-2 font-medium text-foreground">
-              <Box className="h-3.5 w-3.5 text-muted-foreground" /> Canvas
+          {values.length > 0 && (
+            <span className="mt-2 flex flex-wrap gap-1">
+              {values.map(([label, value]) => <Chip key={label}><span className="capitalize text-muted-foreground">{label}</span> {value}</Chip>)}
             </span>
-            <span className="font-mono text-muted-foreground">Responsive</span>
-          </div>
-          <div className="flex h-9 items-center justify-between px-2.5 text-[10px]">
-            <span className="flex items-center gap-2 font-medium text-foreground">
-              <Image className="h-3.5 w-3.5 text-muted-foreground" /> Background
+          )}
+        </LayerRow>
+
+        <LayerRow icon={Scissors} title="Split" value={split.enabled ? `${SPLIT_LABELS[split.type]}${split.mask ? ", masked" : ""}` : "Off"} tab="motion">
+          {split.enabled && split.type !== "lines" && (
+            <span className="flex max-h-24 flex-wrap gap-1 overflow-hidden">
+              {pieces.slice(0, 40).map((piece, i) => <Chip key={i}>{piece}</Chip>)}
+              {pieces.length > 40 && <Chip>+{pieces.length - 40}</Chip>}
             </span>
-            <span className="font-mono text-muted-foreground max-w-30 truncate" title={bgLabel}>
-              {bgLabel}
-            </span>
-          </div>
-        </div>
+          )}
+        </LayerRow>
 
-        {/* Text Layer — the only card */}
-        <div className="relative rounded-md border border-ring/45 p-3 space-y-2.5 overflow-hidden wash-5">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-              <Type className="h-3 w-3 text-muted-foreground" />
-              Text Layer
-            </span>
-            <Eye className="h-3 w-3 text-muted-foreground" aria-label="Visible" />
-          </div>
-
-          {/* The text itself */}
-          <p className="font-sans text-[12px] font-semibold text-foreground leading-snug break-words px-2.5 py-2 rounded-md wash-5 border border-border/70">
-            “{text || "…"}”
-          </p>
-
-          {/* Style at a glance — one chip row */}
-          <div className="flex flex-wrap items-center gap-1 text-[9px] font-mono">
-            <span className="bg-muted/50 border border-border/60 px-1.5 py-px rounded text-foreground uppercase">
-              {animationConfig.customStyles.fontSize}
-            </span>
-            <span className="bg-muted/50 border border-border/60 px-1.5 py-px rounded text-foreground capitalize">
-              {animationConfig.customStyles.fontWeight}
-            </span>
-            {splitTextConfig.enabled && (
-              <span className="rounded border border-primary/35 px-1.5 py-px text-ring">
-                split: {splitTextConfig.type}
-              </span>
-            )}
-          </div>
-
-          {/* Animation summary */}
-          <div className="rounded-md wash-5 border border-border/70 px-2.5 py-2 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1 text-[10px] font-semibold text-ring">
-                <Sparkles className="h-2.5 w-2.5" />
-                Animation
-              </span>
-              <Badge variant="secondary" className="h-4 text-[8px] px-1 uppercase font-mono">
-                {TWEEN_LABELS[animationConfig.tweenType] ?? animationConfig.tweenType}
-              </Badge>
-            </div>
-
-            {/* Dense label → value rows */}
-            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5">
-              <div className={stat}>
-                <span className={statLabel}>Dur</span>
-                <span className={statValue}>{animationConfig.duration}s</span>
-              </div>
-              <div className={stat}>
-                <span className={statLabel}>Ease</span>
-                <span className={statValue} title={easeLabel}>{easeLabel}</span>
-              </div>
-              {animationConfig.delay > 0 && (
-                <div className={stat}>
-                  <span className={statLabel}>Delay</span>
-                  <span className={statValue}>{animationConfig.delay}s</span>
-                </div>
-              )}
-              {animationConfig.repeat !== 0 && (
-                <div className={stat}>
-                  <span className={statLabel}>Repeat</span>
-                  <span className={statValue}>
-                    {animationConfig.repeat === -1 ? "∞" : `×${animationConfig.repeat}`}{animationConfig.yoyo ? " yoyo" : ""}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {activeTransforms.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {activeTransforms.map((t, i) => (
-                  <span key={i} className="text-[9px] font-mono bg-background border border-border/60 px-1 py-px rounded">
-                    <span className="text-muted-foreground">{t.label}</span>{" "}
-                    <span className="text-foreground">{t.value}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Targets */}
-          <div className="border-t border-border/60 pt-1.5 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1 text-[10px] font-semibold text-ring">
-                <Zap className="h-2.5 w-2.5" />
-                Targets
-              </span>
-              <span className="text-[9px] font-mono bg-muted px-1.5 py-px rounded text-muted-foreground tnum">
-                {splitTextConfig.enabled
-                  ? splitTextConfig.type === "lines" ? "by line" : `${splitTargets.length} pieces`
-                  : "1 piece"}
-              </span>
-            </div>
-
-            {splitTextConfig.enabled ? (
-              <>
-                <p className="text-[10px] text-muted-foreground leading-snug">
-                  Each <span className="text-foreground font-medium">{SPLIT_LABELS[splitTextConfig.type] ?? splitTextConfig.type}</span> animates separately
-                  {splitTextConfig.stagger > 0 && <> — <span className="text-foreground font-mono tnum">{splitTextConfig.stagger}s</span> apart, from the <span className="text-foreground font-medium">{splitTextConfig.staggerFrom}</span></>}.
-                </p>
-                {splitTextConfig.type === "lines" ? (
-                  <p className="text-[9px] text-muted-foreground">
-                    Lines are detected from the rendered layout.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scrollbar">
-                    {splitTargets.map((item, idx) => (
-                      <span key={idx} className="text-[9px] font-mono bg-muted/40 border border-border/50 rounded px-1 py-px tnum">
-                        <span className="text-muted-foreground">{idx + 1}</span>{" "}
-                        <span className="text-foreground">“{item === " " ? "\u2423" : item}”</span>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </>
-            ) : (
-              <p className="text-[10px] text-muted-foreground leading-snug">
-                The whole text animates as <span className="text-foreground font-medium">one unit</span>. Turn on <span className="text-foreground font-medium">Split Text</span> to animate per character, word, or line.
-              </p>
-            )}
-          </div>
-        </div>
+        <LayerRow icon={ImageIcon} title="Background" value={bg.label} tab="style" swatch={bg.swatch} />
       </div>
     </div>
+  )
+}
+
+function Chip({ children }: { children: ReactNode }) {
+  return <span className="well rounded px-1.5 py-0.5 font-mono text-[11px] text-foreground tnum">{children}</span>
+}
+
+function LayerRow({ icon: Icon, title, value, tab, swatch, children }: { icon: LucideIcon; title: string; value: string; tab: InspectorTab; swatch?: CSSProperties; children?: ReactNode }) {
+  const setInspectorTab = useChromeStore((s) => s.setInspectorTab)
+  return (
+    <button type="button" onClick={() => setInspectorTab(tab)} className="key group w-full cursor-pointer rounded-lg px-3 text-left">
+      <span className="flex h-10 items-center gap-2 text-xs">
+        <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <span className="font-medium text-foreground">{title}</span>
+        <span className="ml-auto flex min-w-0 items-center gap-2 text-muted-foreground">
+          {swatch && <span className="h-4 w-4 shrink-0 rounded shadow-[inset_0_0_0_1px_var(--border)]" style={swatch} aria-hidden />}
+          <span className="truncate">{value}</span>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-50 transition-transform duration-150 group-hover:translate-x-0.5" />
+        </span>
+      </span>
+      {children && <span className="block pb-3 empty:hidden">{children}</span>}
+    </button>
   )
 }

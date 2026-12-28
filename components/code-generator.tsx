@@ -1,45 +1,68 @@
 "use client"
 
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Code2, FileCode } from "lucide-react"
-import { SiReact, SiVuedotjs, SiJavascript, SiTypescript } from "react-icons/si"
-import { TbBrandJavascript } from "react-icons/tb"
+import { useState, type ReactNode } from "react"
+import { SiJavascript, SiReact, SiVuedotjs } from "react-icons/si"
+import { useShallow } from "zustand/react/shallow"
 import { generateCode } from "@/utils/code-generator"
 import { usePlaygroundStore } from "@/store/use-playground-store"
-import { useShallow } from "zustand/react/shallow"
+import { useChromeStore, type ExportTrigger } from "@/store/use-chrome-store"
+import type { PlaybackOptions } from "@/types/animation"
+import { installCommand } from "@/utils/export-helpers"
 import CodeBlock from "@/components/code-block"
-
-const frameworkOptions = [
-  { value: "vanilla" as const, label: "Vanilla", icon: TbBrandJavascript, color: "text-yellow-500" },
-  { value: "react" as const, label: "React", icon: SiReact, color: "text-cyan-400" },
-  { value: "vue" as const, label: "Vue", icon: SiVuedotjs, color: "text-emerald-500" },
-]
-
-const languageOptions = [
-  { value: "js" as const, label: "JS", icon: SiJavascript, color: "text-yellow-400" },
-  { value: "ts" as const, label: "TS", icon: SiTypescript, color: "text-blue-500" },
-]
+import Segmented from "@/components/segmented"
+import { Switch } from "@/components/ui/switch"
 
 export type ExportFramework = "vanilla" | "react" | "vue"
 export type ExportLanguage = "js" | "ts"
+
+const FRAMEWORKS = [
+  { value: "react", label: "React", icon: <SiReact className="h-3.5 w-3.5 shrink-0" /> },
+  { value: "vue", label: "Vue", icon: <SiVuedotjs className="h-3.5 w-3.5 shrink-0" /> },
+  { value: "vanilla", label: "Vanilla", icon: <SiJavascript className="h-3.5 w-3.5 shrink-0" /> },
+] as const
+
+const LANGUAGES = [
+  { value: "ts", label: "TS" },
+  { value: "js", label: "JS" },
+] as const
+
+const PARTS = [
+  { value: "complete", label: "Whole component" },
+  { value: "animation", label: "Just the animation" },
+]
+
+const TRIGGERS: { value: ExportTrigger; label: string }[] = [
+  { value: "load", label: "On load" },
+  { value: "scroll", label: "On scroll" },
+  { value: "hover", label: "On hover" },
+]
+
+const EXTENSIONS: Record<ExportFramework, Record<ExportLanguage, string>> = {
+  react: { ts: "tsx", js: "jsx" },
+  vue: { ts: "vue", js: "vue" },
+  vanilla: { ts: "ts", js: "js" },
+}
 
 interface CodeSource {
   framework: ExportFramework
   language: ExportLanguage
   onFrameworkChange: (fw: ExportFramework) => void
   onLanguageChange: (lang: ExportLanguage) => void
-  generate: (framework: ExportFramework, language: ExportLanguage) => { animation: string; complete: string }
-  tabs?: { value: string; label: string }[]
+  generate: (framework: ExportFramework, language: ExportLanguage, playback: PlaybackOptions) => { animation: string; complete: string }
 }
 
 interface CodeGeneratorProps {
   /** External source — when omitted, reads/writes the playground store (default). */
   source?: CodeSource
-  /** Extra tabs appended after "Animation Only" / "Complete Component". */
-  extraTabs?: { value: string; label: string; render: () => React.ReactNode }[]
+  /** Which triggers make sense for this kind of document. */
+  triggers?: ExportTrigger[]
+  /** Base name for the exported file. */
+  name?: string
+  /** Extra views offered after the two code ones. */
+  extraTabs?: { value: string; label: string; render: () => ReactNode }[]
 }
 
-export default function CodeGenerator({ source, extraTabs }: CodeGeneratorProps = {}) {
+export default function CodeGenerator({ source, name = "AnimatedText", triggers = ["load", "scroll", "hover"], extraTabs = [] }: CodeGeneratorProps) {
   const store = usePlaygroundStore(
     useShallow((s) => ({
       text: s.text,
@@ -52,129 +75,44 @@ export default function CodeGenerator({ source, extraTabs }: CodeGeneratorProps 
       onLanguageChange: s.setSelectedLanguage,
     })),
   )
+  const [part, setPart] = useState("complete")
 
-  // External binding or store fallback
-  const framework = source?.framework ?? store.framework
-  const language = source?.language ?? store.language
-  const onFrameworkChange = source?.onFrameworkChange ?? store.onFrameworkChange
-  const onLanguageChange = source?.onLanguageChange ?? store.onLanguageChange
-
-  const generated = source
-    ? source.generate(framework, language)
-    : generateCode({
-        text: store.text,
-        animationConfig: store.animationConfig,
-        backgroundConfig: store.backgroundConfig,
-        splitTextConfig: store.splitTextConfig,
-        framework,
-        language,
-      })
-
-  const activeFramework = frameworkOptions.find((f) => f.value === framework)!
-  const activeLanguage = languageOptions.find((l) => l.value === language)!
-
-  const fileExtension = framework === "vue"
-    ? ".vue"
-    : language === "ts"
-      ? (framework === "react" ? ".tsx" : ".ts")
-      : (framework === "react" ? ".jsx" : ".js")
-
-  const tabList = [
-    { value: "animation", label: "Animation Only" },
-    { value: "complete", label: "Complete Component" },
-    ...(extraTabs ?? []),
-  ]
+  const { framework, language, onFrameworkChange, onLanguageChange } = source ?? store
+  const extra = extraTabs.find((t) => t.value === part)
+  const chosenTrigger = useChromeStore((s) => s.exportTrigger)
+  const setTrigger = useChromeStore((s) => s.setExportTrigger)
+  const reducedMotion = useChromeStore((s) => s.exportReducedMotion)
+  const setReducedMotion = useChromeStore((s) => s.setExportReducedMotion)
+  const trigger = triggers.includes(chosenTrigger) ? chosenTrigger : "load"
+  const playback = { trigger, reducedMotion }
+  const generated = source ? source.generate(framework, language, playback) : generateCode({ ...store, framework, language, playback })
 
   return (
-    <div className="space-y-5">
-      {/* Framework & Language selectors */}
-      <div className="flex items-center gap-4">
-        {/* Framework chips */}
-        <div className="flex items-center gap-1 bg-background/60 border border-border/60 rounded-xl p-1">
-          {frameworkOptions.map((fw) => {
-            const Icon = fw.icon
-            const isActive = framework === fw.value
-            return (
-              <button
-                key={fw.value}
-                onClick={() => onFrameworkChange(fw.value)}
-                aria-pressed={isActive}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg cursor-pointer text-xs font-medium transition-all duration-150 ${
-                  isActive
-                    ? "bg-popover text-foreground font-semibold shadow-md ring-1 ring-primary/25"
-                    : "bg-card/30 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                }`}
-              >
-                <Icon className={`h-3.5 w-3.5 ${isActive ? fw.color : ""}`} />
-                {fw.label}
-              </button>
-            )
-          })}
-        </div>
-
-        {/* Language chips */}
-        <div className="flex items-center gap-1 bg-background/60 border border-border/60 rounded-xl p-1">
-          {languageOptions.map((lang) => {
-            const Icon = lang.icon
-            const isActive = language === lang.value
-            return (
-              <button
-                key={lang.value}
-                onClick={() => onLanguageChange(lang.value)}
-                aria-pressed={isActive}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg cursor-pointer text-xs font-medium transition-all duration-150 ${
-                  isActive
-                    ? "bg-popover text-foreground font-semibold shadow-md ring-1 ring-primary/25"
-                    : "bg-card/30 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                }`}
-              >
-                <Icon className={`h-3.5 w-3.5 ${isActive ? lang.color : ""}`} />
-                {lang.label}
-              </button>
-            )
-          })}
-        </div>
-
-        {/* File badge */}
-        <div className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
-          <FileCode className="h-3.5 w-3.5" />
-          <span className="font-mono">{activeFramework.label.toLowerCase()}{fileExtension}</span>
-        </div>
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented label="Framework" value={framework} options={FRAMEWORKS} onChange={onFrameworkChange} className="min-w-64 flex-1 sm:flex-none" />
+        <Segmented label="Language" value={language} options={LANGUAGES} onChange={onLanguageChange} className="w-28" />
+        <Segmented label="What to export" value={part} options={[...PARTS, ...extraTabs]} onChange={setPart} className="min-w-64 flex-1" />
       </div>
-
-      {/* Code tabs */}
-      <Tabs defaultValue="animation" className="w-full">
-        <TabsList className="grid w-full h-9" style={{ gridTemplateColumns: `repeat(${tabList.length}, 1fr)` }}>
-          {tabList.map((tab) => (
-            <TabsTrigger key={tab.value} value={tab.value} className="text-xs gap-1.5">
-              {tab.value === "animation" ? <Code2 className="h-3.5 w-3.5" /> : tab.value === "complete" ? <FileCode className="h-3.5 w-3.5" /> : null}
-              {tab.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-
-        <TabsContent value="animation" className="mt-3">
-          <CodeBlock
-            label="Animation Code"
-            icon={<activeFramework.icon className={`h-3.5 w-3.5 ${activeFramework.color}`} />}
-            code={generated.animation}
+      {!extra && (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <Segmented
+            label="When it plays"
+            size="sm"
+            value={trigger}
+            options={TRIGGERS.filter((t) => triggers.includes(t.value))}
+            onChange={setTrigger}
+            className="w-64"
           />
-        </TabsContent>
-
-        <TabsContent value="complete" className="mt-3">
-          <CodeBlock
-            label="Complete Component"
-            icon={<activeFramework.icon className={`h-3.5 w-3.5 ${activeFramework.color}`} />}
-            code={generated.complete}
-          />
-        </TabsContent>
-
-        {(extraTabs ?? []).map((tab) => (
-          <TabsContent key={tab.value} value={tab.value} className="mt-3">
-            {tab.render()}
-          </TabsContent>
-        ))}
-      </Tabs>
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+            <Switch checked={reducedMotion} onCheckedChange={setReducedMotion} />
+            Skip for people who prefer less motion
+          </label>
+        </div>
+      )}
+      {extra ? extra.render() : (
+        <CodeBlock install={installCommand(framework)} fileName={`${name}.${EXTENSIONS[framework][language]}`} code={part === "animation" ? generated.animation : generated.complete} />
+      )}
     </div>
   )
 }

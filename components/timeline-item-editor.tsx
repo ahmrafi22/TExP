@@ -1,35 +1,19 @@
 "use client"
 
-import { Label } from "@/components/ui/label"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Button } from "@/components/ui/button"
-import { Sparkles, Paintbrush, SlidersHorizontal, Crosshair } from "lucide-react"
-import type { TimelineItem, TimelineProject, TimelinePosition } from "@/types/timeline"
+import { Crosshair, Paintbrush, Sparkles } from "lucide-react"
+import type { TimelineAlign, TimelineItem, TimelineProject, TimelinePosition } from "@/types/timeline"
 import AnimationControls from "@/components/animation-controls"
 import SplitTextControls from "@/components/split-text-controls"
 import CustomCssControls from "@/components/custom-css-controls"
-import { SliderField, SelectField, TextField, TransitionField } from "@/components/dial-controls"
+import MotionButton from "@/components/motion-preview"
+import { SliderField, SelectField, TextField } from "@/components/dial-controls"
+import { Section } from "@/components/panel"
+import Segmented from "@/components/segmented"
+import { IconButton } from "@/components/tip"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { defaultAnimationConfig } from "@/store/use-playground-store"
 import { useTimelineUiStore } from "@/store/use-timeline-store"
-import type { AnimationConfig, SplitTextConfig } from "@/types/animation"
-
-const easingOptions = [
-  "none", "power1.out", "power1.in", "power1.inOut",
-  "power2.out", "power2.in", "power2.inOut",
-  "power3.out", "power3.in", "power3.inOut",
-  "power4.out", "power4.in", "power4.inOut",
-  "back.out", "back.in", "back.inOut",
-  "elastic.out", "elastic.in", "elastic.inOut",
-  "bounce.out", "bounce.in", "bounce.inOut",
-  "circ.out", "circ.in", "circ.inOut",
-  "expo.out", "expo.in", "expo.inOut",
-  "sine.out", "sine.in", "sine.inOut",
-]
-
-// Named GSAP eases first, then the DialKit curve editor option.
-const easeSelectOptions = [
-  ...easingOptions.map((e) => ({ value: e, label: e })),
-  { value: "custom", label: "Custom (Bézier)…" },
-]
+import type { AnimationConfig } from "@/types/animation"
 
 /** One-click entrance effects — applied as a "from" state on the selected item.
  *  Duration stays under the sequencer's control; only the visual recipe changes. */
@@ -47,12 +31,28 @@ const QUICK_FX: { label: string; patch: Partial<AnimationConfig> }[] = [
   { label: "Tilt", patch: { tweenType: "from", skewY: -16, y: 24, opacity: 0, ease: "back.out" } },
 ]
 
-const positionLabels: Record<string, string> = {
-  start: "Start (0s)",
-  afterPrevious: "After Previous",
-  withPrevious: "With Previous",
-  atTime: "At Time",
-  label: "At Label",
+const POSITION_OPTIONS = [
+  { value: "start", label: "At the beginning" },
+  { value: "afterPrevious", label: "After the previous track" },
+  { value: "withPrevious", label: "With the previous track" },
+  { value: "atTime", label: "At a set time" },
+  { value: "label", label: "At a label" },
+]
+
+const ALIGN_OPTIONS = [
+  { value: "left", label: "Left" },
+  { value: "center", label: "Centre" },
+  { value: "right", label: "Right" },
+] as const
+
+/** Where the text's chosen edge already is, so changing alignment doesn't move it. */
+function edgeOnArtboard(id: string, align: TimelineAlign): number | null {
+  const slot = document.querySelector(`[data-track-slot="${CSS.escape(id)}"]`)
+  const artboard = slot?.parentElement?.getBoundingClientRect()
+  if (!slot || !artboard?.width) return null
+  const text = slot.getBoundingClientRect()
+  const edge = align === "left" ? text.left : align === "right" ? text.right : (text.left + text.right) / 2
+  return Math.round(((edge - artboard.left) / artboard.width - 0.5) * 1000) / 10
 }
 
 export interface TimelineItemEditorProps {
@@ -62,31 +62,25 @@ export interface TimelineItemEditorProps {
 }
 
 /**
- * A fully controlled editor for a single TimelineItem. Composes the SAME config
- * editors used by the Text Animation Creator (AnimationControls /
- * SplitTextControls / CustomCssControls) via external binding, plus the
- * timeline-specific timing controls (position / offset / duration / ease).
+ * A fully controlled editor for a single TimelineItem: what it says, when it
+ * starts and where it sits, then the SAME Motion / Style editors as Text mode.
  */
 export default function TimelineItemEditor({ item, labels, onChange }: TimelineItemEditorProps) {
-  const handleAnimation = (cfg: AnimationConfig) => onChange({ animation: cfg })
-  const handleSplit = (cfg: SplitTextConfig) => onChange({ splitTextConfig: cfg })
-
-  // Live artboard position — while the item is being dragged on the canvas the
-  // drag streams into this UI-store channel, so these readouts update in real
-  // time (the project store only receives the final value on drop).
+  // While the item is dragged on the canvas its position streams through the UI
+  // store, so these readouts follow in real time (the project gets the final value).
   const liveItemPos = useTimelineUiStore((s) => s.liveItemPos)
   const isLiveDrag = liveItemPos?.id === item.id
   const pos = isLiveDrag ? { xp: liveItemPos!.xp, yp: liveItemPos!.yp } : (item.pos ?? { xp: 0, yp: 0 })
+  const setPos = (patch: Partial<{ xp: number; yp: number }>) => onChange({ pos: { xp: pos.xp, yp: pos.yp, ...patch } })
 
-  const setPos = (patch: Partial<{ xp: number; yp: number }>) =>
-    onChange({ pos: { xp: pos.xp, yp: pos.yp, ...patch } })
-
-  // Quick FX: merge the recipe into a fresh copy of the item's animation and
-  // clear the ease override so the effect's own easing takes hold.
-  const applyQuickFx = (patch: Partial<AnimationConfig>) => {
-    const base: AnimationConfig = JSON.parse(JSON.stringify(item.animation))
-    onChange({ animation: { ...base, ...patch }, ease: undefined })
-  }
+  // The sequencer keeps its own duration and ease per track. Folding them into
+  // the config means the Motion tab edits the values that actually play.
+  const effective: AnimationConfig = { ...item.animation, duration: item.duration, ease: item.ease ?? item.animation.ease }
+  const handleAnimation = (config: AnimationConfig) =>
+    onChange({ animation: config, duration: config.duration, ease: undefined })
+  // An entrance replaces the last one instead of piling on top of it
+  const applyQuickFx = (patch: Partial<AnimationConfig>) =>
+    handleAnimation({ ...structuredClone({ ...defaultAnimationConfig, ...patch }), duration: effective.duration, customStyles: effective.customStyles })
 
   const positionType = item.position.type
   const hasOffset = positionType !== "start" && positionType !== "atTime" && positionType !== "label"
@@ -116,114 +110,26 @@ export default function TimelineItemEditor({ item, labels, onChange }: TimelineI
   }
 
   return (
-    <div className="space-y-5">
-      {/* Text content + artboard placement */}
-      <div className="flex items-center gap-2">
-        <div className="flex-1 min-w-0">
-          <TextField
-            label="Text Content"
-            value={item.text}
-            onChange={(v) => onChange({ text: v })}
-            placeholder="Animation text…"
-          />
-        </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-5 px-1.5 shrink-0 text-[9px] font-mono uppercase tracking-wider text-muted-foreground hover:text-foreground"
-          onClick={() => onChange({ pos: { xp: 0, yp: 0 } })}
-          title="Recenter this item on the artboard (or drag it there directly)"
-        >
-          <Crosshair className="h-3 w-3 mr-1" />
-          Recenter
-        </Button>
-      </div>
+    <>
+      <Section title="Text">
+        <TextField label="Text" value={item.text} onChange={(text) => onChange({ text })} placeholder="Type something" />
+        <TextField label="Track name" value={item.label} onChange={(label) => onChange({ label })} />
+      </Section>
 
-      {/* Artboard position — live during canvas drags */}
-      <div>
-        <div className="flex items-center justify-between mb-1.5">
-          <Label className="text-[11px] font-medium text-muted-foreground/95 tracking-wide">
-            Artboard Position
-            {isLiveDrag && <span className="ml-2 text-[9px] font-mono uppercase tracking-wider text-ring align-middle">live</span>}
-          </Label>
-          <span className="text-[9px] font-mono text-muted-foreground/70 tnum">{pos.xp.toFixed(0)}% · {pos.yp.toFixed(0)}%</span>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <SliderField label="Offset X" value={pos.xp} min={-48} max={48} step={1} onChange={(n) => setPos({ xp: n })} suffix="%" />
-          <SliderField label="Offset Y" value={pos.yp} min={-48} max={48} step={1} onChange={(n) => setPos({ yp: n })} suffix="%" />
-        </div>
-      </div>
-
-      {/* Quick FX */}
-      <div>
-        <p className="text-[10px] font-mono font-semibold uppercase tracking-[0.08em] text-muted-foreground mb-2">Quick FX</p>
-        <div className="flex flex-wrap gap-1.5">
-          {QUICK_FX.map((fx) => (
-            <button
-              key={fx.label}
-              onClick={() => applyQuickFx(fx.patch)}
-              className="px-2 py-1 rounded-md text-[10px] font-medium border border-border bg-muted/40 text-muted-foreground hover:text-foreground hover:border-ring/50 transition-colors"
-            >
-              {fx.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Timing */}
-      <div className="flex flex-col gap-1.5">
-        <SelectField
-          label="Position"
-          value={positionType}
-          options={Object.entries(positionLabels).map(([value, label]) => ({ value, label }))}
-          onChange={(v) => setPosition(v as TimelinePosition["type"])}
-        />
-
-        <SliderField
-          label="Duration"
-          value={item.duration}
-          min={0.1}
-          max={20}
-          step={0.1}
-          onChange={(n) => onChange({ duration: n })}
-          suffix="s"
-        />
-
+      <Section title="Start">
+        <SelectField label="Starts" value={positionType} options={POSITION_OPTIONS} onChange={(v) => setPosition(v as TimelinePosition["type"])} />
         {positionType === "atTime" && (
-          <SliderField
-            label="Start At"
-            value={atTimeValue}
-            min={0}
-            max={30}
-            step={0.1}
-            onChange={(n) => onChange({ position: { type: "atTime", time: n } })}
-            suffix="s"
-          />
+          <SliderField label="Time" value={atTimeValue} min={0} max={30} step={0.1} onChange={(n) => onChange({ position: { type: "atTime", time: n } })} suffix="s" />
         )}
-
         {positionType === "label" && (
           <>
-            <SelectField
-              label="Label"
-              value={labelValue}
-              options={labels.map((l) => ({ value: l.name, label: l.name }))}
-              onChange={(v) => onChange({ position: { type: "label", label: v, offset: labelOffset } })}
-            />
-            <SliderField
-              label="Label Offset"
-              value={labelOffset}
-              min={-5}
-              max={5}
-              step={0.1}
-              onChange={(n) => onChange({ position: { type: "label", label: labelValue, offset: n } })}
-              suffix="s"
-            />
+            <SelectField label="Label" value={labelValue} options={labels.map((l) => ({ value: l.name, label: l.name }))} onChange={(v) => onChange({ position: { type: "label", label: v, offset: labelOffset } })} />
+            <SliderField label="Shift" value={labelOffset} min={-5} max={5} step={0.1} onChange={(n) => onChange({ position: { type: "label", label: labelValue, offset: n } })} suffix="s" />
           </>
         )}
-
         {hasOffset && (
           <SliderField
-            label={positionType === "withPrevious" ? "Overlap Offset" : "Gap Offset"}
+            label={positionType === "withPrevious" ? "Shift" : "Gap"}
             value={offsetValue}
             min={-5}
             max={5}
@@ -232,64 +138,48 @@ export default function TimelineItemEditor({ item, labels, onChange }: TimelineI
             suffix="s"
           />
         )}
-      </div>
+      </Section>
 
-      {/* Ease */}
-      <SelectField
-        label="Ease (override)"
-        value={item.ease ?? item.animation.ease}
-        options={easeSelectOptions}
-        onChange={(v) => onChange({ ease: v === item.animation.ease ? undefined : v })}
-      />
-      {(item.ease ?? item.animation.ease) === "custom" && (
-        <TransitionField
-          label="Easing Curve"
-          spec={item.animation.customEase}
-          duration={item.duration}
-          onSpecChange={(s) => onChange({ animation: { ...item.animation, customEase: s } })}
-          panelId="texp-timeline"
-          path={`item-${item.id}-customEase`}
+      <Section
+        title="Placement"
+        action={
+          <IconButton label="Centre on the artboard" side="left" className="h-7 w-7" disabled={pos.xp === 0 && pos.yp === 0} onClick={() => onChange({ pos: { xp: 0, yp: 0 } })}>
+            <Crosshair className="h-3.5! w-3.5!" />
+          </IconButton>
+        }
+      >
+        <Segmented
+          label="Aligned to its"
+          size="sm"
+          value={item.align ?? "center"}
+          options={ALIGN_OPTIONS}
+          onChange={(align) => onChange({ align, pos: { ...pos, xp: edgeOnArtboard(item.id, align) ?? pos.xp } })}
         />
-      )}
+        <SliderField label="Across" value={pos.xp} min={-48} max={48} step={1} onChange={(n) => setPos({ xp: n })} suffix="%" />
+        <SliderField label="Down" value={pos.yp} min={-48} max={48} step={1} onChange={(n) => setPos({ yp: n })} suffix="%" />
+      </Section>
 
-      {/* Full reused config editors */}
-      <Tabs defaultValue="anim" className="w-full">
-        <TabsList className="w-full grid grid-cols-3 gap-1 bg-background/60 border border-border/60 rounded-xl p-1 h-auto">
-          <TabsTrigger
-            value="anim"
-            title="Transforms, easing, filters"
-            className="h-9 rounded-lg cursor-pointer text-[11px] font-medium text-muted-foreground bg-card/30 transition-all duration-150 hover:bg-muted/50 hover:text-foreground data-[state=active]:bg-popover data-[state=active]:text-foreground data-[state=active]:font-semibold data-[state=active]:shadow-md data-[state=active]:ring-1 data-[state=active]:ring-primary/25 data-[state=active]:[&>svg]:text-ring"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Animation
-          </TabsTrigger>
-          <TabsTrigger
-            value="split"
-            title="Split-text and stagger"
-            className="h-9 rounded-lg cursor-pointer text-[11px] font-medium text-muted-foreground bg-card/30 transition-all duration-150 hover:bg-muted/50 hover:text-foreground data-[state=active]:bg-popover data-[state=active]:text-foreground data-[state=active]:font-semibold data-[state=active]:shadow-md data-[state=active]:ring-1 data-[state=active]:ring-primary/25 data-[state=active]:[&>svg]:text-ring"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            Split
-          </TabsTrigger>
-          <TabsTrigger
-            value="style"
-            title="Typography and colors"
-            className="h-9 rounded-lg cursor-pointer text-[11px] font-medium text-muted-foreground bg-card/30 transition-all duration-150 hover:bg-muted/50 hover:text-foreground data-[state=active]:bg-popover data-[state=active]:text-foreground data-[state=active]:font-semibold data-[state=active]:shadow-md data-[state=active]:ring-1 data-[state=active]:ring-primary/25 data-[state=active]:[&>svg]:text-ring"
-          >
-            <Paintbrush className="h-3.5 w-3.5" />
-            Style
-          </TabsTrigger>
+      <Section title="Quick entrances">
+        <div className="grid grid-cols-4 gap-1.5">
+          {QUICK_FX.map((fx) => (
+            <MotionButton key={fx.label} text={fx.label} config={fx.patch} onClick={() => applyQuickFx(fx.patch)} className="key h-9 rounded-md" textClassName="text-[11px] font-medium text-foreground" />
+          ))}
+        </div>
+      </Section>
+
+      <Tabs defaultValue="motion">
+        <TabsList className="mx-3 mt-3">
+          <TabsTrigger value="motion"><Sparkles /> Motion</TabsTrigger>
+          <TabsTrigger value="style"><Paintbrush /> Style</TabsTrigger>
         </TabsList>
-        <TabsContent value="anim" className="mt-4 space-y-4">
-          <AnimationControls config={item.animation} onChange={handleAnimation} />
+        <TabsContent value="motion" className="mt-1">
+          <AnimationControls config={effective} onChange={handleAnimation} hideDelay />
+          <SplitTextControls config={item.splitTextConfig} setSplitTextConfig={(splitTextConfig) => onChange({ splitTextConfig })} />
         </TabsContent>
-        <TabsContent value="split" className="mt-4">
-          <SplitTextControls config={item.splitTextConfig} setSplitTextConfig={handleSplit} />
-        </TabsContent>
-        <TabsContent value="style" className="mt-4">
-          <CustomCssControls config={item.animation} onChange={handleAnimation} />
+        <TabsContent value="style" className="mt-1">
+          <CustomCssControls config={item.animation} onChange={(animation) => onChange({ animation })} />
         </TabsContent>
       </Tabs>
-    </div>
+    </>
   )
 }
